@@ -117,13 +117,13 @@ html[data-theme="daylight"] {
 }
 
 .nox-hub-thread-dot.is-running {
-  background: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+  background: var(--success);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 22%, transparent);
 }
 
 .nox-hub-thread-dot.is-attention {
-  background: var(--success);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 22%, transparent);
+  background: var(--warning);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 22%, transparent);
 }
 
 .nox-hub-thread-copy {
@@ -539,14 +539,14 @@ html[data-theme="daylight"] {
 
 .nox-hub-sidebar-dot--running {
   display: inline-block;
-  background: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
+  background: var(--success);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 24%, transparent);
 }
 
 .nox-hub-sidebar-dot--attention {
   display: inline-block;
-  background: var(--success);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 24%, transparent);
+  background: var(--warning);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 24%, transparent);
 }
 
 @media (max-width: 820px) {
