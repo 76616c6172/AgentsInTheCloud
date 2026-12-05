@@ -153,12 +153,48 @@ describe("workspace lifecycle", () => {
     const { app, registry } = createTestApp();
     await registry.seed([]);
     const form = new URLSearchParams({ attachmentDraft: crypto.randomUUID() });
-    if (withProject) form.set("projectId", project.id);
+    if (withProject) form.set("projectId", ` ${project.id} `);
 
     const response = await app.fetch(postForm("/agent-workspaces", form));
     expect(response.status).toBe(200);
     const workspaceId = registry.list()[0]!.id;
     expect(resolveWorkspaceProjectId(await listProjects(), { workspaceId })).toBe(withProject ? project.id : undefined);
+  });
+
+  test("concurrent empty launches both stay in the selected project", async () => {
+    await configureLaunchModel();
+    const project = await createProject("Selected");
+    const { app, registry } = createTestApp();
+    await registry.seed([]);
+    const launch = () => app.fetch(postForm("/agent-workspaces", new URLSearchParams({
+      attachmentDraft: crypto.randomUUID(), projectId: project.id,
+    })));
+
+    const responses = await Promise.all([launch(), launch()]);
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    const ids = registry.list().map((entry) => entry.id).sort();
+    expect(ids).toHaveLength(2);
+    expect((await listProjects())[0]!.workspaceIds.sort()).toEqual(ids);
+  });
+
+  test("a draft rejected for an unknown project can launch in a valid project", async () => {
+    await configureLaunchModel();
+    const project = await createProject("Selected");
+    const { app, registry } = createTestApp();
+    await registry.seed([]);
+    const attachmentDraft = crypto.randomUUID();
+    const launch = (projectId: string) => app.fetch(postForm("/agent-workspaces", new URLSearchParams({ attachmentDraft, projectId })));
+
+    const rejected = await launch("missing");
+    expect(rejected.status).toBe(400);
+    expect(await rejected.text()).toContain("Project not found");
+    expect(registry.list()).toHaveLength(0);
+
+    const retry = await launch(project.id);
+    expect(retry.status).toBe(200);
+    const entries = registry.list();
+    expect(entries).toHaveLength(1);
+    expect((await listProjects())[0]!.workspaceIds).toEqual([entries[0]!.id]);
   });
 
   test("a template launch inherits its template's project rather than the selected project", async () => {
