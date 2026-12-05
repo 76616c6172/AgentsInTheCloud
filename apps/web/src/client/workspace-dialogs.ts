@@ -101,6 +101,11 @@ class LaunchComposerDialogController extends Controller<HTMLDialogElement> {
     return this.element.querySelector<HTMLElement>(".launch-composer")!;
   }
 
+  includeSelectedProject(event: FormDataEvent): void {
+    const selected = document.querySelector<HTMLElement>('[data-nox-project-option][aria-checked="true"]')?.dataset.noxProjectOption;
+    if (selected && selected !== "none") event.formData.set("projectId", selected);
+  }
+
   templateChanged(event: Event): void {
     // SAFETY: This action is bound to the template Turbo Frame’s load event.
     const frame = event.target as HTMLElement;

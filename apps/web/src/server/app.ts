@@ -70,7 +70,7 @@ import { themeRegionHtml, themeRegionId } from "./settings/theme.ts";
 import { parseCloseWorkViewRequest, parseReorderWorkViewRequest } from "./work-view-api.ts";
 import { createWorkspaceDeletion } from "./workspace-deletion.ts";
 import { configureHubHost, hubHostId } from "@agents-in-the-cloud/nox-hub/server";
-import { configureProjectsHost, listProjects, resolveWorkspaceProjectId } from "@agents-in-the-cloud/nox-projects/server";
+import { assignWorkspaceToProject, configureProjectsHost, listProjects, resolveWorkspaceProjectId } from "@agents-in-the-cloud/nox-projects/server";
 import { createNoxHubBridge } from "./nox-hub-bridge.ts";
 import { workspaceModules as defaultWorkspaceModules } from "./workspace-modules.generated.ts";
 import { dismissWorkspaceParkConfirmationTurboStream, presentWorkViewTurboStream, renderAgentsInTheCloudBar, renderMobileWorkspaceBar, renderWorkspaceDeletionPresentation, renderWorkspacePane, renderWorkspaceParkConfirmation, renderWorkspacePresentation, presentInitialWorkspaceSelection, workspacePaneCollectionsRegions, type InitialWorkspaceSelection, type WorkspacePresentation as FixedWorkspacePresentation, type WorkPaneContribution, type WorkspacePanePresentation, type WorkspacePaneWorkspaceTemplate } from "./workspace-presentation.ts";
@@ -743,7 +743,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
     isFirstWorkspace: boolean;
   }
 
-  async function createWorkspaceFromCommand(command: { init?: WorkspaceInitInstruction; agent?: JsonObject; context?: WorkspaceCreationContext; title?: string }): Promise<CreatedWorkspace> {
+  async function createWorkspaceFromCommand(command: { init?: WorkspaceInitInstruction; agent?: JsonObject; context?: WorkspaceCreationContext; title?: string; projectId?: string }): Promise<CreatedWorkspace> {
     const isFirstWorkspace = registry.list().length === 0;
     const id = generateWorkspaceId();
     const init = command.init;
@@ -758,6 +758,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
       const prepared = await agentType.launch.prepare(command.agent);
       context = { ...prepared, agent: { ...prepared?.agent, initialPrompt, attachmentDraft, agentTypeId: agentType.id } };
     }
+    if (command.projectId) await assignWorkspaceToProject(id, command.projectId);
     if (context?.agent?.initialPrompt) {
       const agent = context.agent;
       const query = new URLSearchParams();
@@ -819,6 +820,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
         const prepared = await submission.prepare();
         return createWorkspaceFromCommand({
           init: options.workspaceTemplate ? workspaceInitFromTemplate(options.workspaceTemplate) : undefined,
+          projectId: options.workspaceTemplate ? undefined : String(form.get("projectId") ?? ""),
           context: { ...prepared, agent: { ...prepared.agent, agentTypeId: agentType.id, initialPrompt: String(form.get("text") ?? ""), attachmentDraft: submissionId } },
         });
       })();
