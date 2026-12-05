@@ -820,10 +820,13 @@ export function createWebApp(deps: WebAppDeps): WebApp {
         const prepared = await submission.prepare();
         return createWorkspaceFromCommand({
           init: options.workspaceTemplate ? workspaceInitFromTemplate(options.workspaceTemplate) : undefined,
-          projectId: options.workspaceTemplate ? undefined : String(form.get("projectId") ?? ""),
+          projectId: options.workspaceTemplate ? undefined : String(form.get("projectId") ?? "").trim(),
           context: { ...prepared, agent: { ...prepared.agent, agentTypeId: agentType.id, initialPrompt: String(form.get("text") ?? ""), attachmentDraft: submissionId } },
         });
-      })();
+      })().catch((error) => {
+        launchComposerSubmissions.delete(submissionId);
+        throw error;
+      });
       launchComposerSubmissions.set(submissionId, launch);
     }
     const { id, isFirstWorkspace } = await launch;
