@@ -1,3 +1,4 @@
+import { assignTemplateToProject, createProject, listProjects, resolveWorkspaceProjectId } from "@agents-in-the-cloud/nox-projects/server";
 import { createPiModelRuntime, setEnabledModels } from "@agents-in-the-cloud/llm/server";
 import { addWorkspaceTemplate, isGitWorkspaceTemplateInit } from "@agents-in-the-cloud/workspace-templates";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -146,19 +147,38 @@ describe("workspace lifecycle", () => {
     expect(destroyed).toEqual(["abc"]);
   });
 
-  test("project workspace creation records project identity and temporary title", async () => {
+  test.each([true, false])("empty launch associates the selected project only when supplied (project supplied: %s)", async (withProject) => {
+    await configureLaunchModel();
+    const project = await createProject("Selected");
+    const { app, registry } = createTestApp();
+    await registry.seed([]);
+    const form = new URLSearchParams({ attachmentDraft: crypto.randomUUID() });
+    if (withProject) form.set("projectId", project.id);
+
+    const response = await app.fetch(postForm("/agent-workspaces", form));
+    expect(response.status).toBe(200);
+    const workspaceId = registry.list()[0]!.id;
+    expect(resolveWorkspaceProjectId(await listProjects(), { workspaceId })).toBe(withProject ? project.id : undefined);
+  });
+
+  test("a template launch inherits its template's project rather than the selected project", async () => {
     await configureLaunchModel();
     const workspaceTemplate = (await addWorkspaceTemplate("https://github.com/org/sample-project.git")).workspaceTemplate;
+    const owner = await createProject("Template owner");
+    const selected = await createProject("Selected");
+    await assignTemplateToProject(workspaceTemplate.id, owner.id);
     const { app, registry } = createTestApp();
     await registry.seed([]);
 
     const response = await app.fetch(postForm(`/workspace-template-agent-workspaces/${encodeURIComponent(workspaceTemplate.id)}`, new URLSearchParams({
+      projectId: selected.id,
       text: "do it",
       attachmentDraft: crypto.randomUUID(),
     })));
     const entry = registry.list()[0]!;
 
     expect(response.status).toBe(200);
+    expect(resolveWorkspaceProjectId(await listProjects(), { workspaceId: entry.id, templateId: workspaceTemplate.id })).toBe(owner.id);
     expect(entry.title).toBeNull();
     expect(isGitWorkspaceTemplateInit(entry.init)).toBe(true);
     expect(isGitWorkspaceTemplateInit(entry.init) && entry.init).toMatchObject({ projectId: workspaceTemplate.id, name: "sample-project" });
