@@ -48,6 +48,7 @@
     "@agents-in-the-cloud/codex-agent": "workspace:*",
     "@agents-in-the-cloud/git-hosting": "workspace:*",
     "@agents-in-the-cloud/nox-hub": "workspace:*",
-    "@agents-in-the-cloud/nox-projects": "workspace:*"
+    "@agents-in-the-cloud/nox-projects": "workspace:*",
+    "@agents-in-the-cloud/nox-stack": "workspace:*"
   }
 }

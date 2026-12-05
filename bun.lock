@@ -40,6 +40,7 @@
         "@agents-in-the-cloud/llm": "workspace:*",
         "@agents-in-the-cloud/nox-hub": "workspace:*",
         "@agents-in-the-cloud/nox-projects": "workspace:*",
+        "@agents-in-the-cloud/nox-stack": "workspace:*",
         "@agents-in-the-cloud/pi-agent": "workspace:*",
         "@agents-in-the-cloud/prompt": "workspace:*",
         "@agents-in-the-cloud/proxy-egress": "workspace:*",
@@ -409,6 +410,7 @@
         "@agents-in-the-cloud/llm": "workspace:*",
         "@agents-in-the-cloud/markdown": "workspace:*",
         "@agents-in-the-cloud/nox-projects": "workspace:*",
+        "@agents-in-the-cloud/nox-stack": "workspace:*",
         "@agents-in-the-cloud/shared": "workspace:*",
         "@agents-in-the-cloud/workspace": "workspace:*",
         "@earendil-works/chord": "catalog:",
@@ -428,6 +430,18 @@
         "@agents-in-the-cloud/core": "workspace:*",
         "@agents-in-the-cloud/design-system": "workspace:*",
         "@agents-in-the-cloud/shared": "workspace:*",
+        "typebox": "^1.0.57",
+      },
+    },
+    "packages/nox-stack": {
+      "name": "@agents-in-the-cloud/nox-stack",
+      "dependencies": {
+        "@agents-in-the-cloud/core": "workspace:*",
+        "@agents-in-the-cloud/design-system": "workspace:*",
+        "@agents-in-the-cloud/git-hosting": "workspace:*",
+        "@agents-in-the-cloud/github": "workspace:*",
+        "@agents-in-the-cloud/shared": "workspace:*",
+        "@earendil-works/pi-coding-agent": "catalog:",
         "typebox": "^1.0.57",
       },
     },
@@ -673,6 +687,8 @@
     "@agents-in-the-cloud/nox-hub": ["@agents-in-the-cloud/nox-hub@workspace:packages/nox-hub"],
 
     "@agents-in-the-cloud/nox-projects": ["@agents-in-the-cloud/nox-projects@workspace:packages/nox-projects"],
+
+    "@agents-in-the-cloud/nox-stack": ["@agents-in-the-cloud/nox-stack@workspace:packages/nox-stack"],
 
     "@agents-in-the-cloud/nox-workspace": ["@agents-in-the-cloud/nox-workspace@workspace:packages/nox-workspace"],
 

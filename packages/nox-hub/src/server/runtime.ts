@@ -30,6 +30,7 @@ import { createLivePresentation, type LiveRegion, type LiveRegionDigests, type L
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { resolveHubDefaults, saveHubPreferences } from "./model-selection.ts";
+import { expandInstalledHubSkillCommand, readInstalledHubStackPrompt } from "@agents-in-the-cloud/nox-stack/server";
 import { createHubTools, hubInstructionsForProject } from "./tools.ts";
 import { createDockerHubContainerBackend, HubContainerPool } from "./container-pool.ts";
 import { createHubContainerTools } from "./workspace-tools.ts";
@@ -423,7 +424,10 @@ export class HubRuntime {
     const thinkingLevel = options.thinkingLevel ?? defaults.thinkingLevel;
     if (model) this.lastUsedModel = model;
 
-    const project = await this.resolveProjectForInstructions(options.projectId);
+    const [project, stackPrompt] = await Promise.all([
+      this.resolveProjectForInstructions(options.projectId),
+      readInstalledHubStackPrompt(this.dataDir),
+    ]);
     const threadId = crypto.randomUUID();
     const now = Date.now();
     const title = options.title?.trim() || hubUntitledTitle;
@@ -433,7 +437,7 @@ export class HubRuntime {
       const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
       await configure(tx, conversation.id, {
         cwd: "/work",
-        instructions: hubInstructionsForProject(project),
+        instructions: hubInstructionsForProject(project, stackPrompt),
         model: model ? { provider: model.provider, modelId: model.id } : undefined,
         thinkingLevel,
       });
@@ -460,7 +464,10 @@ export class HubRuntime {
   }
 
   async setThreadProject(threadId: string, projectId: string | null): Promise<HubThreadSummary> {
-    const project = projectId ? await this.resolveProjectForInstructions(projectId) : undefined;
+    const [project, stackPrompt] = await Promise.all([
+      projectId ? this.resolveProjectForInstructions(projectId) : Promise.resolve(undefined),
+      readInstalledHubStackPrompt(this.dataDir),
+    ]);
     if (projectId && !project) {
       throw new AgentsInTheCloudCoreError("invalid_arguments", `Project not found: ${projectId}`);
     }
@@ -472,7 +479,7 @@ export class HubRuntime {
       else delete record.projectId;
       record.updatedAt = Date.now();
       await configure(tx, record.durableId, {
-        instructions: hubInstructionsForProject(project),
+        instructions: hubInstructionsForProject(project, stackPrompt),
       });
       return { ...record, launchedWorkspaceIds: [...record.launchedWorkspaceIds] };
     }, BACKGROUND_CONTEXT);
@@ -560,10 +567,11 @@ export class HubRuntime {
       if (target) target.updatedAt = Date.now();
     }, BACKGROUND_CONTEXT);
 
+    const expandedText = await expandInstalledHubSkillCommand(trimmed, this.dataDir);
     await conversation.submit({
       type: "input",
       requestId: crypto.randomUUID(),
-      content: [{ type: "text", text: trimmed }],
+      content: [{ type: "text", text: expandedText }],
       whenBusy,
     }, BACKGROUND_CONTEXT);
 

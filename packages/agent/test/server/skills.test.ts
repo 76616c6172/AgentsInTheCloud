@@ -90,4 +90,27 @@ describe("explicit workspace skill invocation", () => {
     content = content.replace("review carefully", "review updated instructions");
     expect(await expandWorkspaceSkillCommand("selected-workspace", "/skill:review", freshLoad)).toContain("review updated instructions");
   });
+
+  test("loads global user skills from /home/agents-in-the-cloud/.agents/skills with lower priority than repo skills", async () => {
+    const result = await workspaceSkillsFromFiles([
+      {
+        path: "/home/agents-in-the-cloud/.agents/skills/how/SKILL.md",
+        content: "---\nname: how\ndescription: Global how\n---\nGlobal body\n",
+      },
+      {
+        path: "/home/agents-in-the-cloud/.agents/skills/why/SKILL.md",
+        content: "---\nname: why\ndescription: Global why\n---\nGlobal why body\n",
+      },
+      {
+        path: "/work/.agents-in-the-cloud/skills/how/SKILL.md",
+        content: "---\nname: how\ndescription: Repo how\n---\nRepo body\n",
+      },
+    ]);
+
+    const byName = new Map(result.skills.map((skill) => [skill.name, skill]));
+    expect(byName.get("how")?.filePath).toBe("/work/.agents-in-the-cloud/skills/how/SKILL.md");
+    expect(byName.get("how")?.body).toBe("Repo body");
+    expect(byName.get("why")?.filePath).toBe("/home/agents-in-the-cloud/.agents/skills/why/SKILL.md");
+    expect(byName.get("why")?.body).toBe("Global why body");
+  });
 });

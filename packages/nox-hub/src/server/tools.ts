@@ -35,9 +35,13 @@ Core principles:
 - Always include clickable Markdown links to workspaces using their URL path (for example \`[Fix flaky tests](/workspaces/ws-id)\`) so the user can jump straight in.
 - Be concise, direct, and helpful.`;
 
-export function hubInstructionsForProject(project?: { id: string; name: string }): string {
-  if (!project) return hubSystemPrompt;
-  return `${hubSystemPrompt}\n\n<project_scope>\nThis Hub thread is scoped to project "${project.name}" (id: ${project.id}). All workspace queries, template lookups, workspace creation, messages, and status operations automatically operate only within this project.\n</project_scope>`;
+export function hubInstructionsForProject(project?: { id: string; name: string }, stackPrompt?: string): string {
+  const parts = [hubSystemPrompt];
+  if (stackPrompt) parts.push(stackPrompt);
+  if (project) {
+    parts.push(`<project_scope>\nThis Hub thread is scoped to project "${project.name}" (id: ${project.id}). All workspace queries, template lookups, workspace creation, messages, and status operations automatically operate only within this project.\n</project_scope>`);
+  }
+  return parts.join("\n\n");
 }
 
 function jsonOutput(text: string, details?: JsonValue) {

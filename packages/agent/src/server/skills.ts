@@ -24,6 +24,7 @@ const skillRoots = [
   `${workspaceRoot}/.agents-in-the-cloud/skills`,
   `${workspaceRoot}/.agents/skills`,
   `${workspaceRoot}/.pi/skills`,
+  "/home/agents-in-the-cloud/.agents/skills",
 ] as const;
 
 function skillRoot(path: string): (typeof skillRoots)[number] {
@@ -40,9 +41,10 @@ function orderedSkillFiles(files: WorkspaceSkillFile[]): WorkspaceSkillFile[] {
 }
 
 function workspacePath(snapshotRoot: string, path: string): string {
-  const prefix = join(snapshotRoot, workspaceRoot.slice(1));
-  if (!path.startsWith(`${prefix}/`)) throw new Error(`skill snapshot path is outside the workspace: ${path}`);
-  return path.slice(snapshotRoot.length);
+  if (!path.startsWith(`${snapshotRoot}/`)) throw new Error(`skill snapshot path is outside the workspace: ${path}`);
+  const restored = path.slice(snapshotRoot.length);
+  skillRoot(restored);
+  return restored;
 }
 
 function workspaceDiagnostic(snapshotRoot: string, diagnostic: ResourceDiagnostic): ResourceDiagnostic {

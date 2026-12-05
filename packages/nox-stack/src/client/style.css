@@ -1,0 +1,21 @@
+.nox-stack-sidebar-section { padding: 12px; border-top: 1px solid var(--line); }
+.nox-stack-sidebar-row { display: flex; flex-direction: column; gap: 12px; }
+.nox-stack-sidebar-row p { margin: 0; font: var(--text-body)/var(--leading-standard) var(--font-sans); }
+.nox-stack-sidebar-row form, .nox-stack-settings-control form { display: flex; margin: 0; }
+.nox-stack-settings-control { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.nox-stack-settings-summary { flex: 1 1 260px; }
+.nox-stack-actions { flex: 0 0 280px; max-width: 100%; min-height: 32px; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.nox-stack-sidebar-row .nox-stack-actions { flex: none; width: 100%; }
+.nox-stack-settings-control > [role="alert"],
+.nox-stack-settings-control > turbo-frame { flex-basis: 100%; }
+.nox-stack-repo-form { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding-top: 8px; }
+.nox-stack-repo-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 240px; }
+.nox-stack-branch-field { display: flex; flex-direction: column; gap: 4px; flex: 0 1 130px; }
+.nox-stack-repo-field label,
+.nox-stack-branch-field label { font: var(--text-caption)/var(--leading-standard) var(--font-sans); color: var(--muted); }
+.nox-stack-commits { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 8px; }
+.nox-stack-commits li { display: flex; flex-direction: column; gap: 2px; }
+.nox-stack-commit-meta { font: var(--text-caption)/var(--leading-standard) var(--font-mono); color: var(--muted); }
+@media (max-width: 700px), (pointer: coarse) {
+  .nox-stack-actions { min-height: 44px; }
+}
