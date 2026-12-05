@@ -1,15 +1,26 @@
 import { contentRowHtml } from "@agents-in-the-cloud/design-system/content-row";
+import { destructiveConfirmationHtml } from "@agents-in-the-cloud/design-system/destructive-confirmation";
 import { Icons } from "@agents-in-the-cloud/design-system/icons";
 import { popupHtml } from "@agents-in-the-cloud/design-system/popup";
 import { renderNoxUsageGauge } from "@agents-in-the-cloud/agent/server";
-import { noxHubIconHtml, renderHubSidebarStatus } from "@agents-in-the-cloud/nox-hub/server";
+import { noxHubIconHtml } from "@agents-in-the-cloud/nox-hub/server";
 import { noxCheckIconHtml, noxFilterIconHtml, noxFolderIconHtml } from "@agents-in-the-cloud/nox-projects/server";
-import { escapeHtml, workspaceModuleModalFrameId } from "@agents-in-the-cloud/shared";
+import { domId, escapeHtml, workspaceModuleModalFrameId } from "@agents-in-the-cloud/shared";
 import type { WorkspacePhase } from "./workspace-registry.ts";
 
 export interface NoxSidebarProject {
   id: string;
   name: string;
+}
+
+export interface NoxSidebarHubThread {
+  threadId: string;
+  title: string;
+  updatedAt: number;
+  busy: boolean;
+  requestingAttention: boolean;
+  launchedWorkspaceIds: readonly string[];
+  projectId?: string;
 }
 
 export interface NoxWorkspaceListEntry {
@@ -42,6 +53,7 @@ export interface NoxTemplateGroup<Entry extends NoxWorkspaceListEntry> {
 }
 
 const noxComposeIcon = '<svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6"/><path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg>';
+const noxChevronIcon = '<svg aria-hidden="true" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
 
 const noxShortDateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
@@ -237,14 +249,143 @@ function renderProjectFilterPopup<Entry extends NoxWorkspaceListEntry>(
   })}</div>`;
 }
 
+export function partitionHubWorkspaces<Entry extends NoxWorkspaceListEntry>(
+  active: readonly Entry[],
+  hubThreads: readonly NoxSidebarHubThread[],
+) {
+  const activeById = new Map(active.map((workspace) => [workspace.id, workspace]));
+  const claimedIds = new Set<string>();
+  const hubChildren = new Map<string, Entry[]>();
+  const workspaceParentHub = new Map<string, NoxSidebarHubThread>();
+
+  for (const thread of hubThreads) {
+    const children: Entry[] = [];
+    for (const workspaceId of thread.launchedWorkspaceIds) {
+      if (claimedIds.has(workspaceId)) continue;
+      const workspace = activeById.get(workspaceId);
+      if (!workspace) continue;
+      claimedIds.add(workspaceId);
+      children.push(workspace);
+      workspaceParentHub.set(workspaceId, thread);
+    }
+    children.sort(compareWorkspacesInGroup);
+    hubChildren.set(thread.threadId, children);
+  }
+
+  const standalone = active.filter((workspace) => !claimedIds.has(workspace.id));
+  return { hubChildren, standalone, workspaceParentHub };
+}
+
+function renderNoxHubSection<Entry extends NoxWorkspaceListEntry>(
+  hubThreads: readonly NoxSidebarHubThread[],
+  hubChildren: Map<string, Entry[]>,
+  projects: readonly NoxSidebarProject[],
+  renderRow: (workspace: Entry, index: number) => string,
+  nextIndex: () => number,
+): string {
+  const projectNames = new Map(projects.map((project) => [project.id, project.name]));
+  const header = `<div class="nox-template-group__header nox-hub-section__header">
+    <span class="nox-hub-section__brand">${noxHubIconHtml}<span>Hub</span></span>
+    <span class="nox-template-group__rule" aria-hidden="true"></span>
+    <form class="nox-hub-section__new-form" method="post" action="/hub/threads" data-turbo-stream="true">
+      <input type="hidden" name="projectId" value="" data-nox-hub-new-project>
+      <button type="submit" class="nox-template-group__add" title="New Hub thread" aria-label="New Hub thread">${Icons.Plus}</button>
+    </form>
+  </div>`;
+
+  if (!hubThreads.length) {
+    return `<section class="nox-hub-section" data-nox-hub-section>
+      ${header}
+      <div class="nox-hub-section__rows">
+        <div class="nox-hub-row nox-hub-row--empty">
+          <a class="nox-hub-row__link" href="/hub" data-turbo-stream="true" data-nox-hub-sidebar-link>
+            <span class="nox-hub-row__icon" aria-hidden="true">${noxHubIconHtml}</span>
+            <span class="nox-hub-row__copy">
+              <span class="nox-hub-row__title">New Hub thread</span>
+              <span class="nox-hub-row__meta">Coordinate parallel threads</span>
+            </span>
+          </a>
+        </div>
+      </div>
+    </section>`;
+  }
+
+  const nodesHtml = hubThreads.map((thread) => {
+    const children = hubChildren.get(thread.threadId) ?? [];
+    const projectName = thread.projectId ? projectNames.get(thread.projectId) : undefined;
+    const readyCount = children.filter((child) => child.requestingAttention).length;
+    const runningCount = children.filter((child) => child.busy).length;
+
+    const metaParts: string[] = [];
+    if (projectName) metaParts.push(projectName);
+    if (thread.busy) metaParts.push("Working");
+    else if (thread.requestingAttention) metaParts.push("Done");
+    if (readyCount > 0) metaParts.push(`${readyCount} ready`);
+    if (runningCount > 0) metaParts.push(`${runningCount} running`);
+    if (metaParts.length === (projectName ? 1 : 0)) {
+      metaParts.push(formatNoxRelativeTime(thread.updatedAt));
+    }
+    const metaText = metaParts.join(" · ");
+
+    const state = thread.requestingAttention ? "attention" : thread.busy ? "running" : "idle";
+    const cornerBadge = thread.requestingAttention
+      ? '<span class="nox-hub-row__badge nox-hub-row__badge--attention" aria-hidden="true"></span>'
+      : thread.busy
+        ? '<span class="nox-hub-row__badge nox-hub-row__badge--running" aria-hidden="true"></span>'
+        : "";
+    const countBadge = children.length
+      ? `<span class="nox-hub-tree__count" aria-label="${children.length} managed thread${children.length === 1 ? "" : "s"}">${children.length}</span>`
+      : "";
+    const deleteForm = hubThreads.length > 1
+      ? `<form class="nox-hub-row__delete" method="post" action="/hub/threads/${encodeURIComponent(thread.threadId)}/delete" data-turbo-stream="true">
+          ${destructiveConfirmationHtml({
+            id: domId("nox_hub_delete", thread.threadId),
+            trigger: { type: "button", variant: "quiet", content: { kind: "icon-only", iconHtml: Icons.Trash, label: `Delete ${thread.title}` } },
+            confirmCaption: "Delete",
+            cancelCaption: "Keep",
+          })}
+        </form>`
+      : "";
+    const toggleBtn = children.length
+      ? `<button type="button" class="nox-hub-tree__toggle" data-nox-hub-toggle="${escapeHtml(thread.threadId)}" data-action="click->nox-workspace-list#toggleHubChildren" data-nox-workspace-list-thread-param="${escapeHtml(thread.threadId)}" aria-expanded="true" aria-label="Toggle managed threads for ${escapeHtml(thread.title)}" title="Expand or collapse managed threads">${noxChevronIcon}</button>`
+      : "";
+    const childrenHtml = children.length
+      ? `<div class="nox-hub-tree__children" data-nox-hub-children="${escapeHtml(thread.threadId)}">${children.map((workspace) => renderRow(workspace, nextIndex())).join("")}</div>`
+      : "";
+
+    return `<div class="nox-hub-tree-node" data-nox-hub-node="${escapeHtml(thread.threadId)}" data-nox-hub-project-id="${escapeHtml(thread.projectId ?? "")}" data-nox-hub-state="${state}"${thread.requestingAttention ? ' data-nox-hub-attention="true"' : ""}${thread.busy ? ' data-nox-hub-busy="true"' : ""}>
+      <div class="nox-hub-row">
+        <a class="nox-hub-row__link" href="/hub/${encodeURIComponent(thread.threadId)}" data-turbo-stream="true" data-nox-hub-thread-link="${escapeHtml(thread.threadId)}">
+          <span class="nox-hub-row__icon" aria-hidden="true">${noxHubIconHtml}${cornerBadge}</span>
+          <span class="nox-hub-row__copy">
+            <span class="nox-hub-row__title">${escapeHtml(thread.title)}</span>
+            <span class="nox-hub-row__meta">${escapeHtml(metaText)}</span>
+          </span>
+          ${countBadge}
+        </a>
+        ${deleteForm}
+        ${toggleBtn}
+      </div>
+      ${childrenHtml}
+    </div>`;
+  }).join("");
+
+  return `<section class="nox-hub-section" data-nox-hub-section>
+    ${header}
+    <div class="nox-hub-section__rows">${nodesHtml}</div>
+  </section>`;
+}
+
 export function renderNoxWorkspaceRows<Entry extends NoxWorkspaceListEntry>(
   workspaces: readonly Entry[],
   renderRow: (workspace: Entry, index: number) => string,
   projects: readonly NoxSidebarProject[] = [],
+  hubThreads: readonly NoxSidebarHubThread[] = [],
 ): string {
   const active = workspaces.filter((workspace) => !workspace.parked);
   const parked = workspaces.filter((workspace) => workspace.parked);
   const { done: doneCount, running: runningCount, idle: idleCount } = countNoxWorkspaceStatuses(active);
+  const { hubChildren, standalone } = partitionHubWorkspaces(active, hubThreads);
 
   const statusStrip = active.length || projects.length
     ? `<div class="nox-status-strip" role="toolbar" aria-label="Thread status">
@@ -257,10 +398,12 @@ export function renderNoxWorkspaceRows<Entry extends NoxWorkspaceListEntry>(
     : "";
 
   let index = 0;
-  const groupsHtml = groupWorkspacesByTemplate(active).map((group) => {
+  const nextIndex = () => index++;
+  const hubSectionHtml = renderNoxHubSection(hubThreads, hubChildren, projects, renderRow, nextIndex);
+  const groupsHtml = groupWorkspacesByTemplate(standalone).map((group) => {
     const addLabel = group.id ? `New thread from ${group.label}` : "New empty thread";
     const addHref = group.id ? `/launch-composer?workspaceTemplate=${encodeURIComponent(group.id)}` : "/launch-composer";
-    const rowsHtml = group.workspaces.map((workspace) => renderRow(workspace, index++)).join("");
+    const rowsHtml = group.workspaces.map((workspace) => renderRow(workspace, nextIndex())).join("");
     return `<section class="nox-template-group" data-nox-template-group="${escapeHtml(group.id)}">
       <div class="nox-template-group__header">
         <span class="nox-template-group__name">${escapeHtml(group.label)}</span>
@@ -285,17 +428,11 @@ export function renderNoxWorkspaceRows<Entry extends NoxWorkspaceListEntry>(
       </details>`
     : "";
 
-  return `${statusStrip}<div class="nox-workspace-groups">${groupsHtml}${emptyFilter}</div>${parkedHtml}`;
+  return `${statusStrip}<div class="nox-workspace-groups">${hubSectionHtml}${groupsHtml}${emptyFilter}</div>${parkedHtml}`;
 }
 
-export function renderNoxHubSidebarButton(): string {
-  return `<div class="nox-hub-sidebar-slot" data-controller="nox-hub-sidebar">
-    <a class="nox-hub-sidebar-button" href="/hub" title="Open Hub" aria-expanded="false" aria-controls="nox_hub_host" data-turbo-stream="true" data-nox-hub-sidebar-link>
-      <span class="nox-hub-sidebar-button__icon">${noxHubIconHtml}</span>
-      <span class="nox-hub-sidebar-button__label">Hub</span>
-      ${renderHubSidebarStatus({ busy: false, requestingAttention: false, runningCount: 0 })}
-    </a>
-  </div>`;
+export function renderNoxHubSidebarMount(): string {
+  return '<div class="nox-hub-sidebar-mount" data-controller="nox-hub-sidebar" hidden></div>';
 }
 
 export function renderNoxWorkspaceListHeaderAction(hasWorkspaces: boolean): string {

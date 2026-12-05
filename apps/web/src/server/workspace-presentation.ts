@@ -14,7 +14,8 @@ import { domId, escapeHtml, turboStream, workspaceWorkViewLabelDomId } from "@ag
 import { formatShortcutBinding } from "../shortcut-binding.ts";
 import { agentPaneSlotDomId, renderAgentPane, renderMobileAgentAttention, type AgentPaneContribution } from "./agent-pane.ts";
 import { renderNoxPhoneHeader } from "./nox-phone-header.ts";
-import { noxWorkspaceSubtitle, renderNoxHubSidebarButton, renderNoxWorkspaceListBar, renderNoxWorkspaceListHeaderAction, renderNoxWorkspaceRows, type NoxSidebarProject } from "./nox-workspace-list.ts";
+import { noxHubIconHtml } from "@agents-in-the-cloud/nox-hub/server";
+import { noxWorkspaceSubtitle, renderNoxHubSidebarMount, renderNoxWorkspaceListBar, renderNoxWorkspaceListHeaderAction, renderNoxWorkspaceRows, type NoxSidebarHubThread, type NoxSidebarProject } from "./nox-workspace-list.ts";
 import { renderPwaReminder } from "./pwa-reminder.ts";
 import type { WorkspaceDeletionState, WorkspacePhase } from "./workspace-registry.ts";
 import { outdatedImageMessage } from "./workspace-warnings.ts";
@@ -68,6 +69,17 @@ export interface WorkspacePanePresentation {
   workspaceTemplates: readonly WorkspacePaneWorkspaceTemplate[];
   workspaces: readonly WorkspacePaneEntry[];
   projects?: readonly NoxSidebarProject[];
+  hubThreads?: readonly NoxSidebarHubThread[];
+}
+
+export interface WorkspaceParentHub {
+  threadId: string;
+  title: string;
+  siblings: readonly {
+    id: string;
+    title: string;
+    state: "attention" | "running" | "idle";
+  }[];
 }
 
 export interface WorkspacePresentation {
@@ -79,6 +91,7 @@ export interface WorkspacePresentation {
   overlayHtml?: readonly string[];
   warningsHtml?: string;
   workPresentationIntent?: { key: string; revision: string };
+  parentHub?: WorkspaceParentHub;
 }
 
 export function closeForm(close: ViewCloseAction, buttonHtml: string): string {
@@ -141,7 +154,7 @@ const workspaceTemplateDialogTarget = 'data-turbo-frame="_top" data-turbo-stream
 function workspaceRowDomId(id: string): string { return domId("workspace_row", id); }
 
 function renderWorkspaceRows(presentation: WorkspacePanePresentation): string {
-  return renderNoxWorkspaceRows(presentation.workspaces, renderWorkspaceRow, presentation.projects ?? []);
+  return renderNoxWorkspaceRows(presentation.workspaces, renderWorkspaceRow, presentation.projects ?? [], presentation.hubThreads ?? []);
 }
 
 function renderNewWorkspaceRow(presentation: WorkspacePanePresentation): string {
@@ -211,7 +224,7 @@ export function renderWorkspacePane(presentation: WorkspacePanePresentation, sid
       <div class="workspace-pane-header" data-workspace-pane-target="pickerHeader" hidden>${back}<span class="panel__title">New thread</span></div>`,
     bodyHtml: `<div class="workspace-pane-viewport" data-workspace-pane-target="body"><div class="workspace-pane-slides">
       <section class="workspace-pane-slide" data-workspace-pane-target="workspaces" aria-label="Threads">
-        ${renderNoxHubSidebarButton()}
+        ${renderNoxHubSidebarMount()}
         <div class="fixed-shell-pane-collections" data-workspace-pane-collections>
           <div id="${workspacePaneScrollDomId}" class="fixed-shell-workspace-scroll" data-workspace-navigation-target="scroll">${renderWorkspaceRows(presentation)}</div>
           <section id="global_sidebar_contributions">${sidebarContributionsHtml}</section>
@@ -426,12 +439,36 @@ export function renderWorkspaceDeletionPresentation(workspaceId: string, deletio
   return `<div id="${domId("fixed_workspace", workspaceId)}" class="fixed-workspace-presentation workspace-deletion-presentation" data-workspace-id="${escapeHtml(workspaceId)}" data-workspace-commands="[]"><main class="workspace-deletion-state" data-deletion-status="${deletion.status}"${role}>${content}</main>${renderMobileWorkspaceBar()}</div>`;
 }
 
+function renderParentHubReturnBar(workspaceId: string, parentHub?: WorkspaceParentHub): string {
+  if (!parentHub) return "";
+  const siblingsHtml = parentHub.siblings.length > 1
+    ? `<div class="nox-hub-return-bar__siblings" aria-label="Sibling managed threads">${parentHub.siblings.map((sib, index) => {
+        const current = sib.id === workspaceId;
+        const dotClass = sib.state === "attention" ? "is-attention" : sib.state === "running" ? "is-running" : "is-idle";
+        return `<button type="button" class="nox-hub-return-bar__sibling${current ? " is-current" : ""}" data-select-workspace-id="${escapeHtml(sib.id)}" data-action="click->workspace-navigation#selectWorkspace" title="${escapeHtml(sib.title)}"${current ? ' aria-current="true"' : ""}>
+          <span class="nox-hub-return-bar__dot ${dotClass}" aria-hidden="true"></span>
+          <span class="nox-hub-return-bar__sib-label">${escapeHtml(sib.title)}</span>
+          <span class="nox-hub-return-bar__sib-index" aria-hidden="true">${index + 1}</span>
+        </button>`;
+      }).join("")}</div>`
+    : "";
+  return `<nav class="nox-hub-return-bar" aria-label="Managing Hub thread">
+    <a class="nox-hub-return-bar__back" href="/hub/${encodeURIComponent(parentHub.threadId)}" data-turbo-stream="true">
+      <span class="nox-hub-return-bar__back-icon" aria-hidden="true">${Icons.Back}</span>
+      <span class="nox-hub-return-bar__hub-icon" aria-hidden="true">${noxHubIconHtml}</span>
+      <span class="nox-hub-return-bar__title">${escapeHtml(parentHub.title)}</span>
+    </a>
+    ${siblingsHtml}
+  </nav>`;
+}
+
 export function renderWorkspacePresentation(presentation: WorkspacePresentation) {
   const islands = new LiveIslands();
   const id = workspacePresentationDomId(presentation.workspace.id);
   const trustPending = presentation.overlayHtml?.some(html => html.includes('class="workspace-ssh-trust-overlay"')) ?? false;
+  const parentHubBar = islands.island(workspaceRegionDomId(presentation.workspace.id, "parent_hub"), renderParentHubReturnBar(presentation.workspace.id, presentation.parentHub), "div", "contents");
   const html = `<div id="${id}" class="fixed-workspace-presentation" data-controller="workspace-presentation" data-phone-destination="agents" data-workspace-presentation-work-intent-value="${escapeHtml(JSON.stringify(presentation.workPresentationIntent ?? {}))}" data-workspace-presentation-workspace-id-value="${escapeHtml(presentation.workspace.id)}" data-workspace-id="${escapeHtml(presentation.workspace.id)}" data-workspace-commands="${escapeHtml(JSON.stringify(presentation.commands ?? []))}">
-    ${renderNoxPhoneHeader(islands, presentation, trustPending)}${noxWorkspaceGlyphStyle(`#${id}`, presentation.workspace)}
+    ${renderNoxPhoneHeader(islands, presentation, trustPending)}${parentHubBar}${noxWorkspaceGlyphStyle(`#${id}`, presentation.workspace)}
     <div class="fixed-shell-main"${trustPending ? " inert" : ""}>${renderAgentPane(islands, presentation)}${renderWorkPane(islands, presentation)}</div>
     ${renderWorkspaceBar(islands, presentation, trustPending)}
     ${islands.island(workspaceRegionDomId(presentation.workspace.id, "overlays"), (presentation.overlayHtml ?? []).join(""), "div", "contents")}

@@ -3,7 +3,6 @@
 }
 
 html[data-theme] {
-  --nox-hub-rail-bg: color-mix(in srgb, var(--bg) 88%, #000);
   --nox-hub-canvas-bg: var(--bg);
   --nox-hub-composer-bg: color-mix(in srgb, var(--bg) 95%, var(--text-bright));
   --nox-hub-hover: color-mix(in srgb, var(--text-bright) 4.5%, transparent);
@@ -12,170 +11,28 @@ html[data-theme] {
 }
 
 html[data-theme="nox-oscura"] {
-  --nox-hub-rail-bg: #0e1015;
   --nox-hub-canvas-bg: #131419;
   --nox-hub-composer-bg: #181a21;
 }
 
 html[data-theme="daylight"] {
-  --nox-hub-rail-bg: color-mix(in srgb, var(--bg) 95.5%, var(--text-bright));
   --nox-hub-composer-bg: color-mix(in srgb, var(--bg) 97%, #fff);
 }
 
+/* ── Hub Surface (single full-width canvas, no second rail) ── */
 .nox-hub-surface {
   position: absolute;
   inset: 0;
   z-index: 20;
-  display: grid;
-  grid-template-columns: 236px minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   background: var(--nox-hub-canvas-bg);
   color: var(--text);
   overflow: hidden;
 }
 
-.nox-hub-rail {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--nox-hub-rail-bg);
-}
-
-.nox-hub-rail-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  /* Match the workspace sidebar header, including its transparent divider. */
-  padding: 0 10px 0 14px;
-  min-height: 36px;
-  flex-shrink: 0;
-  border-bottom: 1px solid transparent;
-}
-
-.nox-hub-rail-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  color: var(--text);
-}
-
-.nox-hub-rail-brand svg {
-  color: var(--accent);
-}
-
-.nox-hub-rail-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 4px 8px 12px;
-}
-
-.nox-hub-thread-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.nox-hub-thread-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  border-radius: 8px;
-  transition: background-color 120ms ease;
-}
-
-.nox-hub-thread-row:hover {
-  background: var(--nox-hub-hover);
-}
-
-.nox-hub-thread-row.is-active {
-  background: color-mix(in srgb, var(--text-bright) 5%, transparent);
-}
-
-.nox-hub-thread-link {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 7px 8px 7px 11px;
-  text-decoration: none;
-  color: inherit;
-}
-
-.nox-hub-thread-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  margin-top: 6px;
-  background: color-mix(in srgb, var(--text-muted) 45%, transparent);
-}
-
-.nox-hub-thread-dot.is-running {
-  background: var(--success);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 22%, transparent);
-}
-
-.nox-hub-thread-dot.is-attention {
-  background: var(--warning);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 22%, transparent);
-}
-
-.nox-hub-thread-copy {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 1px;
-}
-
-.nox-hub-thread-title {
-  font-size: 13px;
-  font-weight: 450;
-  line-height: 1.35;
-  color: color-mix(in srgb, var(--text) 76%, var(--text-muted));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: color 120ms ease;
-}
-
-.nox-hub-thread-row:hover .nox-hub-thread-title {
-  color: var(--text);
-}
-
-.nox-hub-thread-row.is-active .nox-hub-thread-title {
-  color: var(--text-bright);
-  font-weight: var(--weight-medium, 500);
-}
-
-.nox-hub-thread-meta {
-  font-size: 11.5px;
-  line-height: 1.3;
-  color: var(--text-muted);
-}
-
-.nox-hub-thread-row.is-active .nox-hub-thread-meta {
-  color: color-mix(in srgb, var(--text-muted) 85%, var(--text));
-}
-
-.nox-hub-thread-delete {
-  flex: none;
-  opacity: 0;
-  padding-right: 4px;
-  transition: opacity 120ms ease;
-}
-
-.nox-hub-thread-row:hover .nox-hub-thread-delete,
-.nox-hub-thread-row:focus-within .nox-hub-thread-delete {
-  opacity: 1;
-}
-
 .nox-hub-main {
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -187,8 +44,8 @@ html[data-theme="daylight"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 0 16px;
+  gap: 10px;
+  padding: 0 12px 0 8px;
   min-height: 36px;
   flex-shrink: 0;
   border-bottom: 1px solid transparent;
@@ -199,17 +56,47 @@ html[data-theme="daylight"] {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex: 1;
 }
 
-.nox-hub-rail-toggle {
+.nox-hub-header-left > [data-show-workspace-pane] {
+  position: relative;
+  flex: none;
+}
+
+.nox-hub-mobile-sidebar {
   display: none;
+  position: relative;
+  flex: none;
+}
+
+.nox-hub-mobile-sidebar > .button[data-show-workspace-list] {
+  position: relative;
+}
+
+.nox-hub-header-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: color-mix(in srgb, var(--accent) 65%, var(--text-bright));
+  font-size: 11.5px;
+  font-weight: 500;
+  flex: none;
+}
+
+.nox-hub-header-badge svg {
+  width: 13px;
+  height: 13px;
 }
 
 .nox-hub-header-title {
   margin: 0;
   font-size: 13px;
   font-weight: 500;
-  color: var(--text);
+  color: var(--text-bright);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -231,35 +118,6 @@ html[data-theme="daylight"] {
   color: var(--accent);
 }
 
-.nox-hub-launched-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  padding: 4px 16px 8px;
-}
-
-.nox-hub-launched-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--nox-hub-subtle-border);
-  font-size: 12px;
-  color: var(--text);
-  text-decoration: none;
-  background: var(--nox-hub-composer-bg);
-}
-
-.nox-hub-launched-pill .nox-hub-thread-dot {
-  margin-top: 0;
-}
-
-.nox-hub-launched-pill:hover {
-  background: var(--nox-hub-active);
-}
-
 .nox-hub-scroll {
   flex: 1;
   min-height: 0;
@@ -268,7 +126,7 @@ html[data-theme="daylight"] {
 }
 
 .nox-hub-transcript {
-  max-width: 820px;
+  max-width: 720px;
   margin: 0 auto;
 }
 
@@ -342,7 +200,7 @@ html[data-theme="daylight"] {
 }
 
 .nox-hub-composer-form {
-  max-width: 820px;
+  max-width: 720px;
   margin: 0 auto;
 }
 
@@ -406,6 +264,7 @@ html[data-theme="daylight"] {
   display: contents;
 }
 
+/* ── Hub Tool Cards ── */
 .nox-hub-tool-list {
   display: flex;
   flex-direction: column;
@@ -465,111 +324,422 @@ html[data-theme="daylight"] {
   color: var(--text-muted);
 }
 
-.nox-hub-sidebar-slot {
-  padding: 4px 8px 6px;
+/* ── Integrated Sidebar: Hub Section & Nested Managed Tree ── */
+.nox-hub-section {
+  margin-top: 4px;
 }
 
-.nox-hub-sidebar-button {
+.nox-hub-section__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: color-mix(in srgb, var(--accent) 70%, var(--text-muted));
+  font-weight: 500;
+}
+
+.nox-hub-section__brand svg {
+  width: 13.5px;
+  height: 13.5px;
+}
+
+.nox-hub-section__new-form {
+  display: contents;
+  margin: 0;
+}
+
+.nox-hub-section__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.nox-hub-tree-node {
+  display: flex;
+  flex-direction: column;
+}
+
+.nox-hub-row {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 7px 10px;
+  gap: 2px;
   border-radius: 10px;
   border: 1px solid transparent;
-  background: transparent;
   color: var(--text);
-  text-decoration: none;
-  font-size: 13px;
-  font-weight: 450;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
-.nox-hub-sidebar-button:hover,
-.nox-hub-sidebar-button:focus-visible {
-  outline: none;
+.nox-hub-row:hover {
   background: var(--nox-row-hover, color-mix(in srgb, var(--text-bright) 4%, transparent));
   color: var(--text-bright);
 }
 
-.nox-hub-sidebar-button[aria-current="page"] {
+.nox-hub-row:has(> .nox-hub-row__link[aria-current="page"]) {
   background: var(--nox-row-active, color-mix(in srgb, var(--text-bright) 7.2%, transparent));
   border-color: var(--nox-row-active-border, color-mix(in srgb, var(--text-bright) 4.8%, transparent));
   color: var(--text-bright);
-  font-weight: var(--weight-medium, 500);
 }
 
-.nox-hub-sidebar-button[aria-current="page"]:hover,
-.nox-hub-sidebar-button[aria-current="page"]:focus-visible {
-  background: color-mix(in srgb, var(--text-bright) 9%, transparent);
+.nox-hub-row__link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 6px 7px 9px;
+  border-radius: inherit;
+  text-decoration: none;
+  color: inherit;
 }
 
-.nox-hub-sidebar-button__icon {
-  display: inline-grid;
+.nox-hub-row__link:focus-visible {
+  outline: none;
+}
+
+.nox-hub-row:has(> .nox-hub-row__link:focus-visible) {
+  background: var(--nox-row-active, color-mix(in srgb, var(--text-bright) 7.2%, transparent));
+  border-color: var(--nox-row-active-border, color-mix(in srgb, var(--text-bright) 4.8%, transparent));
+  color: var(--text-bright);
+}
+
+.nox-hub-row__icon {
+  position: relative;
+  display: grid;
   place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin-top: 2px;
   color: var(--text-muted);
   transition: color 140ms ease;
 }
 
-.nox-hub-sidebar-button:hover .nox-hub-sidebar-button__icon,
-.nox-hub-sidebar-button:focus-visible .nox-hub-sidebar-button__icon {
-  color: var(--text-bright);
+.nox-hub-row:hover .nox-hub-row__icon,
+.nox-hub-row:has(> .nox-hub-row__link[aria-current="page"]) .nox-hub-row__icon {
+  color: color-mix(in srgb, var(--accent) 55%, var(--text-bright));
 }
 
-.nox-hub-sidebar-button[aria-current="page"] .nox-hub-sidebar-button__icon {
-  color: color-mix(in srgb, var(--accent) 45%, var(--text-bright));
-}
-
-.nox-hub-sidebar-button__label {
-  flex: 1;
-  text-align: left;
-}
-
-.nox-hub-sidebar-status {
-  display: inline-flex;
-  align-items: center;
-}
-
-.nox-hub-sidebar-dot {
+.nox-hub-row__badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--nox-sidebar-bg, var(--bg));
+}
+
+.nox-hub-row:has(> .nox-hub-row__link[aria-current="page"]) .nox-hub-row__badge {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-bright) 7.2%, var(--nox-sidebar-bg, var(--bg)));
+}
+
+.nox-hub-row__badge--running {
+  background: var(--success);
+}
+
+.nox-hub-row__badge--attention {
+  background: var(--warning);
+}
+
+.nox-hub-row__copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.nox-hub-row__title {
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.3;
+  letter-spacing: -0.008em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nox-hub-row:has(> .nox-hub-row__link[aria-current="page"]) .nox-hub-row__title {
+  font-weight: var(--weight-medium, 500);
+  color: var(--text-bright);
+}
+
+.nox-hub-row__meta {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nox-hub-tree__count {
+  flex: none;
+  margin-top: 2px;
+  padding: 1px 5.5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  background: color-mix(in srgb, var(--text-bright) 6.5%, transparent);
+  color: var(--text-muted);
+}
+
+.nox-hub-row__delete {
+  display: none;
+  flex: none;
+  margin: 0;
+}
+
+.nox-hub-row:hover .nox-hub-row__delete,
+.nox-hub-row:focus-within .nox-hub-row__delete {
+  display: inline-flex;
+}
+
+.nox-hub-row__delete .button.icon-only {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  --button-icon-size: 14px;
+}
+
+.nox-hub-tree__toggle {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nox-hub-tree__toggle:hover,
+.nox-hub-tree__toggle:focus-visible {
+  outline: none;
+  background: var(--nox-row-hover, color-mix(in srgb, var(--text-bright) 6%, transparent));
+  color: var(--text-bright);
+}
+
+.nox-hub-tree__toggle svg {
+  transition: transform 140ms ease;
+}
+
+.nox-hub-tree-node.is-collapsed .nox-hub-tree__toggle svg {
+  transform: rotate(-90deg);
+}
+
+/* Nested managed child threads tree */
+.nox-hub-tree__children {
+  position: relative;
+  margin: 2px 0 4px 17px;
+  padding-left: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nox-hub-tree__children::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 11px;
+  width: 1px;
+  background: var(--nox-whisper-rule, color-mix(in srgb, var(--text-bright) 8%, transparent));
+  pointer-events: none;
+}
+
+.nox-hub-tree-node.is-collapsed > .nox-hub-tree__children {
   display: none;
 }
 
-.nox-hub-sidebar-dot--running {
-  display: inline-block;
+.fixed-shell-workspace-scroll .nox-hub-tree__children > .content-row {
+  position: relative;
+  border-radius: 8px;
+}
+
+.fixed-shell-workspace-scroll .nox-hub-tree__children > .content-row::before {
+  display: block;
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: 50%;
+  width: 9px;
+  height: 1px;
+  background: var(--nox-whisper-rule, color-mix(in srgb, var(--text-bright) 8%, transparent));
+  pointer-events: none;
+}
+
+.fixed-shell-workspace-scroll .nox-hub-tree__children > .content-row > .content-row__primary {
+  padding: 5.5px 8px;
+  gap: 8px;
+}
+
+.fixed-shell-workspace-scroll .nox-hub-tree__children .nox-workspace-glyph {
+  width: 15px;
+  height: 15px;
+}
+
+.fixed-shell-workspace-scroll .nox-hub-tree__children .content-row--multiline .content-row__label {
+  font-size: 12.5px;
+}
+
+.fixed-shell-workspace-scroll .nox-hub-tree__children .content-row--multiline .content-row__description {
+  font-size: 11px;
+}
+
+.fixed-shell-workspace-scroll .nox-hub-tree__children .nox-workspace-rename-form {
+  inset-block-start: 4px;
+  inset-inline: 30px 6px;
+}
+
+/* ── Contextual Hub Return Bar on Managed Child Threads ── */
+.nox-hub-return-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 3px 10px;
+  flex: none;
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
+  font-size: 12px;
+  color: color-mix(in srgb, var(--accent) 45%, var(--text-bright));
+}
+
+.nox-hub-return-bar__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 2px 6px 2px 3px;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+  font-weight: 500;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.nox-hub-return-bar__back:hover,
+.nox-hub-return-bar__back:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text-bright);
+}
+
+.nox-hub-return-bar__back-icon,
+.nox-hub-return-bar__hub-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.nox-hub-return-bar__back-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.nox-hub-return-bar__hub-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.nox-hub-return-bar__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nox-hub-return-bar__siblings {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  max-width: 55%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.nox-hub-return-bar__sibling {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 140px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--nox-hub-subtle-border);
+  background: color-mix(in srgb, var(--text-bright) 4%, transparent);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  flex: none;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.nox-hub-return-bar__sibling:hover,
+.nox-hub-return-bar__sibling:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--text-bright) 9%, transparent);
+  color: var(--text-bright);
+}
+
+.nox-hub-return-bar__sibling.is-current {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text-bright);
+}
+
+.nox-hub-return-bar__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: color-mix(in srgb, var(--text-muted) 55%, transparent);
+}
+
+.nox-hub-return-bar__dot.is-running {
   background: var(--success);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 24%, transparent);
 }
 
-.nox-hub-sidebar-dot--attention {
-  display: inline-block;
+.nox-hub-return-bar__dot.is-attention {
   background: var(--warning);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 24%, transparent);
 }
 
-@media (max-width: 820px) {
-  .nox-hub-surface {
-    grid-template-columns: minmax(0, 1fr);
+.nox-hub-return-bar__sib-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nox-hub-return-bar__sib-index {
+  display: none;
+}
+
+/* ── Mobile / Touch Layout ── */
+@media (max-width: 700px), ((hover: none) and (pointer: coarse)) {
+  .nox-hub-header {
+    padding: env(safe-area-inset-top, 0px) 6px 0 4px;
+    min-height: calc(42px + env(safe-area-inset-top, 0px));
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
   }
 
-  .nox-hub-rail-toggle {
+  .nox-hub-mobile-sidebar {
     display: inline-flex;
   }
 
-  .nox-hub-rail {
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: min(270px, 82vw);
-    z-index: 30;
-    transform: translateX(-100%);
-    transition: transform 160ms ease;
-    box-shadow: 12px 0 32px rgba(0, 0, 0, 0.35);
-  }
-
-  .nox-hub-surface.is-rail-open .nox-hub-rail {
-    transform: translateX(0);
+  .nox-hub-header-title {
+    font-size: 15px;
+    font-weight: var(--weight-semibold, 600);
   }
 
   .nox-hub-scroll {
@@ -577,6 +747,95 @@ html[data-theme="daylight"] {
   }
 
   .nox-hub-composer-wrap {
-    padding: 8px 14px 12px;
+    padding: 8px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Match touch sizing in the integrated sidebar */
+  .nox-hub-row {
+    border-radius: 12px;
+  }
+
+  .nox-hub-row__link {
+    padding: 10px 8px 10px 11px;
+    gap: 12px;
+  }
+
+  .nox-hub-row__icon {
+    width: 21px;
+    height: 21px;
+  }
+
+  .nox-hub-row__icon svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .nox-hub-row__title {
+    font-size: 15px;
+  }
+
+  .nox-hub-row__meta {
+    font-size: 13px;
+  }
+
+  .nox-hub-row:has(> .nox-hub-row__link[aria-current="page"]) .nox-hub-row__delete {
+    display: inline-flex;
+  }
+
+  .nox-hub-row__delete .button.icon-only {
+    width: 30px;
+    height: 30px;
+    min-height: 30px;
+    --button-icon-size: 15px;
+  }
+
+  .nox-hub-tree__toggle {
+    width: 32px;
+    height: 32px;
+  }
+
+  .nox-hub-tree__children {
+    margin: 2px 0 6px 20px;
+    padding-left: 12px;
+    gap: 3px;
+  }
+
+  .fixed-shell-workspace-scroll .nox-hub-tree__children > .content-row {
+    border-radius: 10px;
+  }
+
+  .fixed-shell-workspace-scroll .nox-hub-tree__children > .content-row > .content-row__primary {
+    padding: 8px 10px;
+    gap: 10px;
+  }
+
+  .fixed-shell-workspace-scroll .nox-hub-tree__children .nox-workspace-glyph {
+    width: 18px;
+    height: 18px;
+  }
+
+  .fixed-shell-workspace-scroll .nox-hub-tree__children .content-row--multiline .content-row__label {
+    font-size: 14px;
+  }
+
+  .fixed-shell-workspace-scroll .nox-hub-tree__children .content-row--multiline .content-row__description {
+    font-size: 12.5px;
+  }
+
+  .nox-hub-return-bar {
+    padding: 4px 8px;
+    min-height: 34px;
+  }
+
+  .nox-hub-return-bar__sib-label {
+    display: none;
+  }
+
+  .nox-hub-return-bar__sib-index {
+    display: inline;
+  }
+
+  .nox-hub-return-bar__sibling {
+    padding: 3px 8px;
   }
 }

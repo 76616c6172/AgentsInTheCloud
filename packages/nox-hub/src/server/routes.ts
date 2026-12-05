@@ -3,7 +3,7 @@ import { turboStream, turboStreamResponse } from "@agents-in-the-cloud/shared";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { hubHost } from "./bridge.ts";
-import { hubHostId, hubSidebarStatusId, renderHubSidebarStatus, renderHubSurface } from "./render.ts";
+import { hubHostId, renderHubSurface } from "./render.ts";
 import type { HubRuntime } from "./runtime.ts";
 
 const jsonRecordSchema = Type.Record(Type.String(), Type.Unknown());
@@ -30,21 +30,24 @@ async function readBody(request: Request): Promise<Record<string, string>> {
   return result;
 }
 
-export function createHubRouteHandler(getRuntime: () => Promise<HubRuntime>) {
+export function createHubRouteHandler(
+  getRuntime: () => Promise<HubRuntime>,
+  syncSidebarThreads?: (runtime: HubRuntime) => Promise<void>,
+) {
   async function renderThreadView(runtime: HubRuntime, threadId: string): Promise<string> {
     const host = hubHost();
-    const [threads, active, projects, templates, workspaces] = await Promise.all([
-      runtime.listThreads(),
+    const [active, projects, templates, workspaces] = await Promise.all([
       runtime.getThread(threadId),
       host.listProjects(),
       host.listTemplates(),
       host.listWorkspaces({ includeParked: false }),
     ]);
-    return await renderHubSurface({ threads, active, projects, templates, workspaces });
+    return await renderHubSurface({ active, projects, templates, workspaces });
   }
 
   async function respondWithThread(request: Request, runtime: HubRuntime, threadId: string): Promise<Response> {
     runtime.clearThreadAttention(threadId);
+    await syncSidebarThreads?.(runtime);
     if (wantsJson(request)) {
       const [threads, active] = await Promise.all([runtime.listThreads(), runtime.getThread(threadId)]);
       return jsonResponse({
@@ -55,11 +58,8 @@ export function createHubRouteHandler(getRuntime: () => Promise<HubRuntime>) {
       });
     }
     const html = await renderThreadView(runtime, threadId);
-    const sidebarHtml = renderHubSidebarStatus(runtime.sidebarStatus());
     if (wantsStream(request)) {
-      return turboStreamResponse(
-        `${turboStream("update", hubHostId, html)}${turboStream("replace", hubSidebarStatusId, sidebarHtml)}`,
-      );
+      return turboStreamResponse(turboStream("update", hubHostId, html));
     }
     return await hubHost().renderHubPage(html);
   }
@@ -84,7 +84,10 @@ export function createHubRouteHandler(getRuntime: () => Promise<HubRuntime>) {
         title: body.title || undefined,
         projectId: body.projectId?.trim() || undefined,
       });
-      if (wantsJson(request)) return jsonResponse({ thread }, { status: 201 });
+      if (wantsJson(request)) {
+        await syncSidebarThreads?.(runtime);
+        return jsonResponse({ thread }, { status: 201 });
+      }
       return await respondWithThread(request, runtime, thread.threadId);
     }
 
@@ -143,7 +146,10 @@ export function createHubRouteHandler(getRuntime: () => Promise<HubRuntime>) {
       if (action === "delete") {
         await runtime.deleteThread(threadId);
         const next = await runtime.ensureDefaultThread();
-        if (wantsJson(request)) return jsonResponse({ deleted: threadId, nextThreadId: next.threadId });
+        if (wantsJson(request)) {
+          await syncSidebarThreads?.(runtime);
+          return jsonResponse({ deleted: threadId, nextThreadId: next.threadId });
+        }
         return await respondWithThread(request, runtime, next.threadId);
       }
     }

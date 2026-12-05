@@ -4,7 +4,9 @@ import {
   formatNoxRelativeTime,
   groupWorkspacesByTemplate,
   noxWorkspaceSubtitle,
+  partitionHubWorkspaces,
   renderNoxWorkspaceRows,
+  type NoxSidebarHubThread,
   type NoxWorkspaceListEntry,
 } from "../src/server/nox-workspace-list.ts";
 
@@ -101,4 +103,49 @@ test("counts Done, Running, and Idle workspaces across all projects or within a 
   expect(countNoxWorkspaceStatuses(workspaces, "proj-b")).toEqual({ done: 0, running: 1, idle: 0 });
   expect(countNoxWorkspaceStatuses(workspaces, "none")).toEqual({ done: 0, running: 0, idle: 1 });
   expect(countNoxWorkspaceStatuses(workspaces, "proj-empty")).toEqual({ done: 0, running: 0, idle: 0 });
+});
+
+test("nests Hub-managed active threads beneath their Hub thread and keeps standalone and parked threads separate", () => {
+  const tpl = { id: "tpl-a", title: "repo" };
+  const workspaces: NoxWorkspaceListEntry[] = [
+    { id: "child-run", title: "Child running", parked: false, busy: true, workspaceTemplate: tpl, lastActivityAt: 200 },
+    { id: "child-done", title: "Child done", parked: false, requestingAttention: true, attentionAt: 100, workspaceTemplate: tpl, lastActivityAt: 150 },
+    { id: "child-parked", title: "Child parked", parked: true, workspaceTemplate: tpl, lastActivityAt: 50 },
+    { id: "solo", title: "Standalone thread", parked: false, workspaceTemplate: tpl, lastActivityAt: 300 },
+  ];
+  const hubThreads: NoxSidebarHubThread[] = [
+    {
+      threadId: "hub-1",
+      title: "Mobile Hub Redesign",
+      updatedAt: 500,
+      busy: true,
+      requestingAttention: false,
+      launchedWorkspaceIds: ["child-run", "child-done", "child-parked"],
+    },
+    {
+      threadId: "hub-2",
+      title: "Older Hub",
+      updatedAt: 100,
+      busy: false,
+      requestingAttention: false,
+      launchedWorkspaceIds: ["child-done"],
+    },
+  ];
+
+  const active = workspaces.filter((ws) => !ws.parked);
+  const partitioned = partitionHubWorkspaces(active, hubThreads);
+  expect(partitioned.hubChildren.get("hub-1")?.map((ws) => ws.id)).toEqual(["child-done", "child-run"]);
+  expect(partitioned.hubChildren.get("hub-2")).toEqual([]);
+  expect(partitioned.standalone.map((ws) => ws.id)).toEqual(["solo"]);
+  expect(partitioned.workspaceParentHub.get("child-done")?.threadId).toBe("hub-1");
+
+  const html = renderNoxWorkspaceRows(workspaces, (workspace) => `<div data-row="${workspace.id}"></div>`, [], hubThreads);
+  expect(html).toContain('data-nox-hub-node="hub-1"');
+  expect(html).toContain('data-nox-hub-children="hub-1"');
+  expect(html).toContain('data-row="child-done"');
+  expect(html).toContain('data-row="child-run"');
+  expect(html).toContain('data-row="solo"');
+  expect(html).toContain("Parked (1)");
+  expect(html.match(/data-row="child-done"/g)?.length).toBe(1);
+  expect(html.match(/data-row="child-run"/g)?.length).toBe(1);
 });

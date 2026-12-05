@@ -34,6 +34,7 @@ export interface NoxHubBridgeDependencies {
   parkWorkspace(workspaceId: string, parked: boolean): Promise<void>;
   resolveTemplate(reference: string): Promise<WorkspaceTemplateSummary>;
   renderHubPage(html: string): Promise<Response>;
+  invalidateShell?(): void;
 }
 
 export function deriveHubWorkspaceState(entry: WorkspaceEntry): HubWorkspaceState {
@@ -305,5 +306,6 @@ export function createNoxHubBridge(deps: NoxHubBridgeDependencies): HubHostBridg
     },
 
     renderHubPage: deps.renderHubPage,
+    invalidateShell: deps.invalidateShell,
   };
 }

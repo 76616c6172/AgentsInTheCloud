@@ -94,6 +94,7 @@ export interface HubHostBridge {
   stopAgent(workspaceId: string, agentId?: string): Promise<ControlledAgentSummary>;
   waitForWorkspaces(options: HubWaitOptions): Promise<HubWaitResult>;
   renderHubPage(html: string): Promise<Response>;
+  invalidateShell?(): void;
 }
 
 let currentHost: HubHostBridge | undefined;
@@ -104,5 +105,9 @@ export function configureHubHost(host: HubHostBridge | undefined): void {
 
 export function hubHost(): HubHostBridge {
   if (!currentHost) throw new Error("Hub host bridge is not configured");
+  return currentHost;
+}
+
+export function maybeHubHost(): HubHostBridge | undefined {
   return currentHost;
 }

@@ -69,11 +69,12 @@ import { handleSettingsRequest } from "./settings/routes.ts";
 import { themeRegionHtml, themeRegionId } from "./settings/theme.ts";
 import { parseCloseWorkViewRequest, parseReorderWorkViewRequest } from "./work-view-api.ts";
 import { createWorkspaceDeletion } from "./workspace-deletion.ts";
-import { configureHubHost, hubHostId } from "@agents-in-the-cloud/nox-hub/server";
+import { configureHubHost, currentHubSidebarThreads, hubHostId } from "@agents-in-the-cloud/nox-hub/server";
 import { assignWorkspaceToProject, configureProjectsHost, listProjects, resolveWorkspaceProjectId } from "@agents-in-the-cloud/nox-projects/server";
 import { createNoxHubBridge } from "./nox-hub-bridge.ts";
+import { partitionHubWorkspaces } from "./nox-workspace-list.ts";
 import { workspaceModules as defaultWorkspaceModules } from "./workspace-modules.generated.ts";
-import { dismissWorkspaceParkConfirmationTurboStream, presentWorkViewTurboStream, renderAgentsInTheCloudBar, renderMobileWorkspaceBar, renderWorkspaceDeletionPresentation, renderWorkspacePane, renderWorkspaceParkConfirmation, renderWorkspacePresentation, presentInitialWorkspaceSelection, workspacePaneCollectionsRegions, type InitialWorkspaceSelection, type WorkspacePresentation as FixedWorkspacePresentation, type WorkPaneContribution, type WorkspacePanePresentation, type WorkspacePaneWorkspaceTemplate } from "./workspace-presentation.ts";
+import { dismissWorkspaceParkConfirmationTurboStream, presentWorkViewTurboStream, renderAgentsInTheCloudBar, renderMobileWorkspaceBar, renderWorkspaceDeletionPresentation, renderWorkspacePane, renderWorkspaceParkConfirmation, renderWorkspacePresentation, presentInitialWorkspaceSelection, workspacePaneCollectionsRegions, type InitialWorkspaceSelection, type WorkspaceParentHub, type WorkspacePresentation as FixedWorkspacePresentation, type WorkPaneContribution, type WorkspacePanePresentation, type WorkspacePaneWorkspaceTemplate } from "./workspace-presentation.ts";
 import type { WorkspaceDeletionState, WorkspaceEntry, WorkspaceRegistry } from "./workspace-registry.ts";
 import { workspaceWarnings, type WorkspaceWarning } from "./workspace-warnings.ts";
 
@@ -386,7 +387,30 @@ export function createWebApp(deps: WebAppDeps): WebApp {
       };
     });
     const projects = savedProjects.map(({ id, name }) => ({ id, name }));
-    return { workspaceTemplates, workspaces, projects };
+    return { workspaceTemplates, workspaces, projects, hubThreads: currentHubSidebarThreads() };
+  }
+
+  function workspaceParentHubFor(workspaceId: string): WorkspaceParentHub | undefined {
+    const hubThreads = currentHubSidebarThreads();
+    if (!hubThreads.length) return undefined;
+    const active = registry.list().filter((entry) => !entry.parked).map((entry) => ({
+      id: entry.id,
+      title: workspaceTitle(entry),
+      parked: entry.parked,
+      busy: entry.phase.busy,
+      requestingAttention: entry.requestingAttention,
+      attentionAt: entry.attentionAt,
+      lastActivityAt: entry.lastActivityAt,
+    }));
+    const { hubChildren, workspaceParentHub } = partitionHubWorkspaces(active, hubThreads);
+    const parent = workspaceParentHub.get(workspaceId);
+    if (!parent) return undefined;
+    const siblings = (hubChildren.get(parent.threadId) ?? []).map((ws) => ({
+      id: ws.id,
+      title: ws.title,
+      state: ws.requestingAttention ? "attention" as const : ws.busy ? "running" as const : "idle" as const,
+    }));
+    return { threadId: parent.threadId, title: parent.title, siblings };
   }
 
   function workViewPresentations(workspaceId: string, currentWorkViews: readonly WorkspaceWorkViewPresentation[], storedWorkViews: readonly WorkspaceWorkViewState[]): WorkPaneContribution[] {
@@ -460,6 +484,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
       commands,
       workPresentationIntent,
       warningsHtml: workspaceWarningsHtml(entry.id, warningState),
+      parentHub: workspaceParentHubFor(entry.id),
       overlayHtml: [...attachments.flatMap((attachment) => attachment.overlayHtml ?? []), ...workspaceSshTrustRequests(workspaceId).slice(-1).map(request => sshTrustPanel(workspaceId, request.records, request.host, request.port, request.changed, `/workspaces/${encodeURIComponent(workspaceId)}/ssh-trust/${encodeURIComponent(request.id)}`))],
     };
     return { presentation, commandContributions, storedWorkViews, warningState };
@@ -1348,6 +1373,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
     parkWorkspace: async (workspaceId, parked) => { await requestWorkspaceParkedState(workspaceId, parked, true); },
     resolveTemplate: (reference) => workspaceTemplateRoutes.byReference(reference),
     renderHubPage: async (html) => response(layout(await renderWorkspaceShell(undefined, { kind: "hub", html }))),
+    invalidateShell() { invalidatePresentation(); },
   }));
 
   return {

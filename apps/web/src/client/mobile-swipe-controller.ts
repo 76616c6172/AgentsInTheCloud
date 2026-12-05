@@ -63,6 +63,10 @@ export class MobileSwipeController extends Controller<HTMLElement> {
     return element && !element.closest("[inert]") ? element : null;
   }
 
+  private get hubElement(): HTMLElement | null {
+    return this.element.querySelector<HTMLElement>("#nox_hub_surface");
+  }
+
   private get presentationElement(): HTMLElement | null {
     const element = this.element.querySelector<HTMLElement>(".workspace-detail-mount.visible [data-controller~=workspace-presentation]");
     return element && !element.closest("[inert]") ? element : null;
@@ -78,10 +82,11 @@ export class MobileSwipeController extends Controller<HTMLElement> {
   }
 
   private resolveNavigation(direction: MobileSwipeDirection): SwipeNavigation | undefined {
-    if (!this.media.matches || !this.workspaceElement
+    if (!this.media.matches || (!this.workspaceElement && !this.hubElement)
       || document.querySelector("dialog[open], :popover-open:not(.scrollbar), .workspace-ssh-trust-overlay")) return;
     const navigation = workspaceNavigationController()!;
     if (this.sidebarOpen) return direction === 1 ? { navigate: () => navigation.closeWorkspacePane(), motion: "drawer" } : undefined;
+    if (this.hubElement) return direction === -1 ? { navigate: () => navigation.showWorkspacePane(), motion: "drawer" } : undefined;
     if (this.spreadMedia.matches) return this.resolveSpreadNavigation(direction);
     const navigate = this.presentation?.mobileSwipeNavigation(direction);
     if (navigate) return { navigate, motion: "pane" };

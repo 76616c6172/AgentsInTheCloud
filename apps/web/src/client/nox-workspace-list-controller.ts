@@ -4,6 +4,7 @@ type ListFilter = "attention" | "running" | "idle";
 
 const relativeTimeTickMs = 60_000;
 const projectFilterStorageKey = "nox.sidebarProjectFilter";
+const collapsedHubThreadsStorageKey = "nox.collapsedHubThreads";
 const shortDateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 const statusChipLabels = {
   attention: "Done",
@@ -42,6 +43,24 @@ function writeStoredProjectFilter(value: string): void {
   }
 }
 
+function readCollapsedHubThreads(): Set<string> {
+  try {
+    const raw = localStorage.getItem(collapsedHubThreadsStorageKey);
+    return raw ? new Set(raw.split("\n").filter(Boolean)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function writeCollapsedHubThreads(ids: ReadonlySet<string>): void {
+  try {
+    if (ids.size) localStorage.setItem(collapsedHubThreadsStorageKey, [...ids].join("\n"));
+    else localStorage.removeItem(collapsedHubThreadsStorageKey);
+  } catch {
+    return;
+  }
+}
+
 interface EditingRenameState {
   workspaceId: string;
   row: HTMLElement;
@@ -56,11 +75,13 @@ interface EditingRenameState {
 export class NoxWorkspaceListController extends Controller<HTMLElement> {
   private filter?: ListFilter;
   private projectFilter = "";
+  private collapsedHubThreads = new Set<string>();
   private timer?: ReturnType<typeof setInterval>;
   private editing?: EditingRenameState;
 
   connect(): void {
     this.projectFilter = readStoredProjectFilter();
+    this.collapsedHubThreads = readCollapsedHubThreads();
     document.addEventListener("agents-in-the-cloud:workspace-pane-changed", this.sync);
     this.element.addEventListener("click", this.handleLabelClick, true);
     this.element.addEventListener("turbo:before-morph-element", this.preserveRenaming);
@@ -91,11 +112,31 @@ export class NoxWorkspaceListController extends Controller<HTMLElement> {
     popover?.hidePopover?.();
   }
 
+  toggleHubChildren({ params }: { params: { thread?: string } }): void {
+    const threadId = params.thread;
+    if (!threadId) return;
+    if (this.collapsedHubThreads.has(threadId)) this.collapsedHubThreads.delete(threadId);
+    else this.collapsedHubThreads.add(threadId);
+    writeCollapsedHubThreads(this.collapsedHubThreads);
+    this.syncHubCollapse();
+  }
+
   private readonly sync = (): void => {
     if (this.editing && !this.editing.row.isConnected) this.editing = undefined;
     this.syncFilter();
+    this.syncHubCollapse();
     this.refreshRelativeTimes();
   };
+
+  private syncHubCollapse(): void {
+    this.element.querySelectorAll<HTMLElement>("[data-nox-hub-node]").forEach((node) => {
+      const threadId = node.dataset.noxHubNode ?? "";
+      const collapsed = Boolean(threadId) && this.collapsedHubThreads.has(threadId);
+      node.classList.toggle("is-collapsed", collapsed);
+      const toggle = node.querySelector<HTMLButtonElement>("[data-nox-hub-toggle]");
+      if (toggle) toggle.setAttribute("aria-expanded", String(!collapsed));
+    });
+  }
 
   private readonly preserveRenaming = (event: Event): void => {
     const editing = this.editing;
@@ -237,24 +278,46 @@ export class NoxWorkspaceListController extends Controller<HTMLElement> {
 
     const counts = { attention: 0, running: 0, idle: 0 };
     let visibleCount = 0;
+
+    const evaluateWorkspaceRow = (row: HTMLElement): boolean => {
+      const matchesProject = !this.projectFilter || row.dataset.noxProjectId === this.projectFilter;
+      const isAttention = row.dataset.noxWsAttention === "true";
+      const isRunning = row.dataset.noxWsBusy === "true";
+      const isIdle = row.dataset.noxWsState === "idle";
+      if (matchesProject) {
+        if (isAttention) counts.attention++;
+        if (isRunning) counts.running++;
+        if (isIdle) counts.idle++;
+      }
+      const matchesStatus = !this.filter
+        || (this.filter === "attention" && isAttention)
+        || (this.filter === "running" && isRunning)
+        || (this.filter === "idle" && isIdle);
+      row.toggleAttribute("data-nox-project-hidden", !matchesProject);
+      return matchesProject && matchesStatus;
+    };
+
+    this.element.querySelectorAll<HTMLElement>(".nox-hub-tree-node").forEach((node) => {
+      let visibleChildren = 0;
+      node.querySelectorAll<HTMLElement>(".nox-hub-tree__children [data-nox-project-id]").forEach((row) => {
+        if (evaluateWorkspaceRow(row)) visibleChildren++;
+      });
+      const hubProject = node.dataset.noxHubProjectId ?? "";
+      const hubMatchesProject = !this.projectFilter
+        || (this.projectFilter === "none" ? hubProject === "" : (hubProject === "" || hubProject === this.projectFilter));
+      const hubMatchesStatus = !this.filter
+        || (this.filter === "attention" && node.dataset.noxHubAttention === "true")
+        || (this.filter === "running" && node.dataset.noxHubBusy === "true")
+        || (this.filter === "idle" && node.dataset.noxHubState === "idle");
+      const showNode = (hubMatchesProject && hubMatchesStatus) || visibleChildren > 0;
+      node.toggleAttribute("data-nox-project-hidden", !showNode);
+      if (visibleChildren > 0) visibleCount += visibleChildren;
+    });
+
     this.element.querySelectorAll<HTMLElement>(".nox-template-group").forEach((group) => {
       let groupVisible = 0;
       group.querySelectorAll<HTMLElement>("[data-nox-project-id]").forEach((row) => {
-        const matchesProject = !this.projectFilter || row.dataset.noxProjectId === this.projectFilter;
-        const isAttention = row.dataset.noxWsAttention === "true";
-        const isRunning = row.dataset.noxWsBusy === "true";
-        const isIdle = row.dataset.noxWsState === "idle";
-        if (matchesProject) {
-          if (isAttention) counts.attention++;
-          if (isRunning) counts.running++;
-          if (isIdle) counts.idle++;
-        }
-        const matchesStatus = !this.filter
-          || (this.filter === "attention" && isAttention)
-          || (this.filter === "running" && isRunning)
-          || (this.filter === "idle" && isIdle);
-        row.toggleAttribute("data-nox-project-hidden", !matchesProject);
-        if (matchesProject && matchesStatus) groupVisible++;
+        if (evaluateWorkspaceRow(row)) groupVisible++;
       });
       group.toggleAttribute("data-nox-group-empty", groupVisible === 0);
       visibleCount += groupVisible;
@@ -273,10 +336,14 @@ export class NoxWorkspaceListController extends Controller<HTMLElement> {
 
     const emptyMessage = this.element.querySelector<HTMLElement>(".nox-list-empty-filter");
     if (emptyMessage) emptyMessage.hidden = !(this.filter || this.projectFilter) || visibleCount > 0;
+    const activeProjectValue = this.projectFilter && this.projectFilter !== "none" ? this.projectFilter : "";
+    this.element.querySelectorAll<HTMLInputElement>("[data-nox-hub-new-project]").forEach((input) => {
+      input.value = activeProjectValue;
+    });
     const hubLink = this.element.querySelector<HTMLAnchorElement>("[data-nox-hub-sidebar-link]");
     if (hubLink) {
-      hubLink.href = this.projectFilter && this.projectFilter !== "none"
-        ? `/hub?project=${encodeURIComponent(this.projectFilter)}`
+      hubLink.href = activeProjectValue
+        ? `/hub?project=${encodeURIComponent(activeProjectValue)}`
         : "/hub";
     }
   }

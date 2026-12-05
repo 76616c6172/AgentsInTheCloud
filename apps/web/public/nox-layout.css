@@ -373,9 +373,9 @@ html[data-theme="daylight"] {
 .nox-template-group__rows { display: flex; flex-direction: column; gap: 3px; }
 
 /* CSS-driven status filtering (survives Turbo Stream morphs). */
-.fixed-shell-workspace-pane[data-nox-list-filter="attention"] .nox-template-group__rows > :not([data-nox-ws-attention="true"]),
-.fixed-shell-workspace-pane[data-nox-list-filter="running"] .nox-template-group__rows > :not([data-nox-ws-busy="true"]),
-.fixed-shell-workspace-pane[data-nox-list-filter="idle"] .nox-template-group__rows > :not([data-nox-ws-state="idle"]),
+.fixed-shell-workspace-pane[data-nox-list-filter="attention"] :is(.nox-template-group__rows, .nox-hub-tree__children) > :not([data-nox-ws-attention="true"]),
+.fixed-shell-workspace-pane[data-nox-list-filter="running"] :is(.nox-template-group__rows, .nox-hub-tree__children) > :not([data-nox-ws-busy="true"]),
+.fixed-shell-workspace-pane[data-nox-list-filter="idle"] :is(.nox-template-group__rows, .nox-hub-tree__children) > :not([data-nox-ws-state="idle"]),
 .fixed-shell-workspace-pane[data-nox-list-filter="attention"] .nox-template-group:not(:has([data-nox-ws-attention="true"])),
 .fixed-shell-workspace-pane[data-nox-list-filter="running"] .nox-template-group:not(:has([data-nox-ws-busy="true"])),
 .fixed-shell-workspace-pane[data-nox-list-filter="idle"] .nox-template-group:not(:has([data-nox-ws-state="idle"])) {
@@ -639,39 +639,39 @@ html[data-theme="daylight"] {
     --nox-settle: var(--motion-enter);
     --nox-settle-ease: var(--motion-ease-out);
   }
-  .fixed-shell-app:has(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation)) {
+  .fixed-shell-app:has(:is(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation), #nox_hub_surface)) {
     /* About four fifths of a phone; the spread overrides this to half the screen. */
     --nox-drawer-width: min(calc(100vw - 72px), max(41vw, 320px), 420px);
     --nox-drawer-shift: calc(var(--nox-drawer-progress, 0) * var(--nox-drawer-width));
     --nox-drawer-motion: transform var(--nox-settle) var(--nox-settle-ease);
   }
-  .fixed-shell-app.is-mobile-workspace-pane-open:has(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation)) { --nox-drawer-progress: 1; }
-  .fixed-shell-app:has(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation)) > .fixed-shell-workspace-pane {
+  .fixed-shell-app.is-mobile-workspace-pane-open:has(:is(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation), #nox_hub_surface)) { --nox-drawer-progress: 1; }
+  .fixed-shell-app:has(:is(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation), #nox_hub_surface)) > .fixed-shell-workspace-pane {
     position: absolute; grid-area: 1 / 1 / -1 / -1; z-index: 0; inset: 0 auto 0 0;
     width: var(--nox-drawer-width); height: auto; opacity: 1;
     transform: translateX(calc(var(--nox-drawer-shift) - var(--nox-drawer-width)));
     /* Stay visible until the workspace has covered it again. */
     transition: var(--nox-drawer-motion), visibility 0s linear var(--nox-settle);
   }
-  .fixed-shell-app:has(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation)) > .fixed-shell-app-main { position: relative; z-index: 1; transition: var(--nox-drawer-motion); }
+  .fixed-shell-app:has(:is(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation), #nox_hub_surface)) > .fixed-shell-app-main { position: relative; z-index: 1; transition: var(--nox-drawer-motion); }
   /* Transform only while open or moving: any transform would confine fixed-position fullscreen. */
-  .fixed-shell-app.is-mobile-workspace-pane-open:has(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation)) > .fixed-shell-app-main,
-  .fixed-shell-app[data-nox-drawer-drag]:has(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation)) > .fixed-shell-app-main {
+  .fixed-shell-app.is-mobile-workspace-pane-open:has(:is(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation), #nox_hub_surface)) > .fixed-shell-app-main,
+  .fixed-shell-app[data-nox-drawer-drag]:has(:is(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation), #nox_hub_surface)) > .fixed-shell-app-main {
     transform: translateX(var(--nox-drawer-shift));
     box-shadow: none;
   }
   /* The sliver of workspace left on screen closes the list when tapped. */
-  .fixed-shell-app:has(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation)) > .nox-workspace-scrim {
+  .fixed-shell-app:has(:is(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation), #nox_hub_surface)) > .nox-workspace-scrim {
     display: block; position: absolute; grid-area: 1 / 1 / -1 / -1; inset: 0; z-index: 2;
     transform: translateX(var(--nox-drawer-shift)); visibility: hidden; touch-action: none;
     transition: var(--nox-drawer-motion), visibility 0s linear var(--nox-settle);
   }
-  .fixed-shell-app.is-mobile-workspace-pane-open:has(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation)) > :is(.fixed-shell-workspace-pane, .nox-workspace-scrim) {
+  .fixed-shell-app.is-mobile-workspace-pane-open:has(:is(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation), #nox_hub_surface)) > :is(.fixed-shell-workspace-pane, .nox-workspace-scrim) {
     visibility: visible;
     transition: var(--nox-drawer-motion), visibility 0s;
   }
   /* Outranks the drawer's own transitions, so drags follow the finger. */
-  .fixed-shell-app[data-nox-drawer-drag]:has(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation)) > :is(.fixed-shell-workspace-pane, .fixed-shell-app-main, .nox-workspace-scrim) { transition: none; }
+  .fixed-shell-app[data-nox-drawer-drag]:has(:is(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation), #nox_hub_surface)) > :is(.fixed-shell-workspace-pane, .fixed-shell-app-main, .nox-workspace-scrim) { transition: none; }
   .fixed-shell-app[data-nox-drawer-drag] > :is(.fixed-shell-workspace-pane, .nox-workspace-scrim) { visibility: visible; }
 
   /* Mobile drawer header and bottom bar: bold Workspaces title on top, calm Models + Settings
@@ -712,6 +712,9 @@ html[data-theme="daylight"] {
   .fixed-workspace-presentation:has(> .nox-phone-header) { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
   /* Without the bar, the content itself clears the home indicator. */
   .fixed-workspace-presentation:has(> .nox-phone-header) > .fixed-shell-main { grid-area: 2 / 1; margin-bottom: env(safe-area-inset-bottom, 0px); }
+  .fixed-workspace-presentation:has(> .nox-phone-header):has(.nox-hub-return-bar) { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .fixed-workspace-presentation:has(> .nox-phone-header):has(.nox-hub-return-bar) .nox-hub-return-bar { grid-area: 2 / 1; }
+  .fixed-workspace-presentation:has(> .nox-phone-header):has(.nox-hub-return-bar) > .fixed-shell-main { grid-area: 3 / 1; }
   .fixed-workspace-presentation:has(> .nox-phone-header) > .fixed-shell-workspace-bar,
   .fixed-shell-agent-pane > .panel > .panel__header { display: none; }
   .nox-phone-header { grid-area: 1 / 1; position: relative; z-index: 4; display: grid; padding-top: env(safe-area-inset-top, 0px); border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); background: var(--bg); }
@@ -767,7 +770,8 @@ html[data-theme="daylight"] {
   /* Another workspace needing attention puts a dot on the sidebar button; the tabs carry
    * attention for this workspace's own agents and Work views. */
   .nox-phone-header__attention { display: none; position: absolute; top: 7px; right: 7px; }
-  .fixed-shell-app:has(.fixed-shell-workspace-scroll [data-workspace-attention-at]:not([aria-current="page"])) .nox-phone-header__attention { display: block; }
+  .fixed-shell-app:has(.fixed-shell-workspace-scroll [data-workspace-attention-at]:not([aria-current="page"])) .nox-phone-header__attention,
+  .fixed-shell-app:has(#nox_hub_surface):has(.fixed-shell-workspace-scroll [data-workspace-attention-at]) .nox-phone-header__attention { display: block; }
 }
 
 @media (min-width: 701px) and (not ((hover: none) and (pointer: coarse))) {
@@ -859,15 +863,23 @@ html[data-theme="daylight"] {
   }
   .fixed-shell-workspace-scroll { padding: 2px 10px 14px; }
 
-  /* With no workspace open, the list is the page. */
-  .fixed-shell-app.is-workspace-pane-collapsed:not(:has(.workspace-detail-mount.visible)) > .fixed-shell-workspace-pane {
+  /* With no workspace or Hub open, the list is the page. */
+  .fixed-shell-app.is-workspace-pane-collapsed:not(:has(.workspace-detail-mount.visible, #nox_hub_surface)) > .fixed-shell-workspace-pane {
     transform: none;
     opacity: 1;
     visibility: visible;
     pointer-events: auto;
   }
-  .fixed-shell-app.is-workspace-pane-collapsed:not(:has(.workspace-detail-mount.visible)) > .fixed-shell-app-main {
+  .fixed-shell-app.is-workspace-pane-collapsed:not(:has(.workspace-detail-mount.visible, #nox_hub_surface)) > .fixed-shell-app-main {
     margin-left: calc(var(--fixed-workspace-width) + var(--fixed-shell-gap));
+  }
+
+  .fixed-workspace-presentation:has(.nox-hub-return-bar) {
+    flex-direction: column;
+  }
+  .fixed-workspace-presentation:has(.nox-hub-return-bar) > .fixed-shell-main {
+    flex: 1 1 0;
+    min-height: 0;
   }
 
   /* Another workspace that's done or needs you puts a dot on the Agent header's sidebar button. */
@@ -962,7 +974,7 @@ html[data-theme="daylight"] {
     --nox-spread-duration: var(--nox-settle);
     --nox-spread-motion: left var(--nox-spread-duration) var(--nox-settle-ease), width var(--nox-spread-duration) var(--nox-settle-ease), translate var(--nox-spread-duration) var(--nox-settle-ease);
   }
-  .fixed-shell-app:has(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation)) {
+  .fixed-shell-app:has(:is(.workspace-detail-mount.visible > :is(.workspace-boot, .fixed-workspace-presentation), #nox_hub_surface)) {
     --nox-drawer-width: 50vw;
   }
   .fixed-shell-app:has(.workspace-detail-mount.visible > .fixed-workspace-presentation[data-nox-work-alone]) { --nox-spread: 2; }

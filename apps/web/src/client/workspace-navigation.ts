@@ -206,7 +206,7 @@ class WorkspaceNavigationController extends Controller<HTMLElement> {
     document.addEventListener("agents-in-the-cloud:workspace-pane-changed", this.workspacePaneChanged);
     const scroll = Number(localStorage.getItem("agents-in-the-cloud:workspace-pane-scroll"));
     if (Number.isFinite(scroll)) this.scrollTarget.scrollTop = scroll;
-    this.setWorkspacePaneOpen(!this.element.querySelector(".workspace-detail-mount.visible"));
+    this.setWorkspacePaneOpen(!this.element.querySelector(".workspace-detail-mount.visible, #nox_hub_surface"));
     this.workspacePanePinned = localStorage.getItem("agents-in-the-cloud:workspace-pane-pinned") === "true";
     this.setWorkspacePaneCollapsed(!this.workspacePanePinned);
   }
@@ -224,7 +224,11 @@ class WorkspaceNavigationController extends Controller<HTMLElement> {
     // moving it from script after a gesture would show the keyboard focus ring.
     const focusInPane = document.activeElement?.closest(".fixed-shell-workspace-pane");
     this.setWorkspacePaneOpen(false);
-    if (focusInPane) this.element.querySelector<HTMLElement>(".workspace-detail-mount.visible [data-show-workspace-list]")!.focus();
+    if (focusInPane) {
+      const target = this.element.querySelector<HTMLElement>("#nox_hub_surface [data-show-workspace-list]")
+        ?? this.element.querySelector<HTMLElement>(".workspace-detail-mount.visible [data-show-workspace-list]");
+      target?.focus();
+    }
   }
 
   showWorkspacePane(): void {
@@ -293,7 +297,8 @@ class WorkspaceNavigationController extends Controller<HTMLElement> {
   }
 
   private visibleWorkspacePaneToggle(): HTMLButtonElement | null {
-    return this.element.querySelector<HTMLButtonElement>(".workspace-detail-mount.visible [data-show-workspace-pane]");
+    return this.element.querySelector<HTMLButtonElement>("#nox_hub_surface [data-show-workspace-pane]")
+      ?? this.element.querySelector<HTMLButtonElement>(".workspace-detail-mount.visible [data-show-workspace-pane]");
   }
 
   private setWorkspacePaneOpen(open: boolean): void {
@@ -310,7 +315,7 @@ class WorkspaceNavigationController extends Controller<HTMLElement> {
     // SAFETY: This action is attached only to server-rendered Workspace entry elements.
     const target = event.currentTarget as HTMLElement;
     if (target.closest("[data-nox-renaming]")) return;
-    const workspaceId = target.dataset.workspaceEntryId;
+    const workspaceId = target.dataset.workspaceEntryId ?? target.dataset.selectWorkspaceId;
     if (workspaceId) await this.selectWorkspaceById(workspaceId);
   }
 

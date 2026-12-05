@@ -1,25 +1,78 @@
 import { registerAgentToolPresentations } from "@agents-in-the-cloud/agent/server";
-import { createLivePresentation, type WorkspaceModule } from "@agents-in-the-cloud/shared";
-import { configureHubHost, hubHost, type HubHostBridge } from "./bridge.ts";
-import { hubComposerControlRegions, hubHostId, hubSidebarStatusId, hubThreadListId, noxHubIconHtml, renderHubSidebarStatus, renderHubSidebarStatusInner, renderHubThreadListItems } from "./render.ts";
+import type { WorkspaceModule } from "@agents-in-the-cloud/shared";
+import { configureHubHost, maybeHubHost, type HubHostBridge } from "./bridge.ts";
+import { hubComposerControlRegions, hubHostId, noxHubIconHtml } from "./render.ts";
 import { createHubRouteHandler } from "./routes.ts";
-import { HubRuntime, hubWorkspaceSyntheticId } from "./runtime.ts";
+import { HubRuntime, hubWorkspaceSyntheticId, type HubThreadSummary } from "./runtime.ts";
 import { hubToolPresentations } from "./tool-presentation.ts";
 
 export { configureHubHost, type HubHostBridge, type HubProjectSummary, type HubTemplateSummary, type HubWorkspaceState, type HubWorkspaceSummary, type HubCreateWorkspaceOptions, type HubCreatedWorkspace, type HubWaitOptions, type HubWaitResult } from "./bridge.ts";
 export { HubContainerPool, createDockerHubContainerBackend, type HubContainerBackend } from "./container-pool.ts";
-export { hubHostId, hubSidebarStatusId, noxHubIconHtml, renderHubSidebarStatus } from "./render.ts";
-export { HubRuntime, hubWorkspaceSyntheticId } from "./runtime.ts";
+export { hubHostId, noxHubIconHtml } from "./render.ts";
+export { HubRuntime, hubWorkspaceSyntheticId, type HubThreadSummary } from "./runtime.ts";
 export { createHubTools, hubInstructionsForProject, hubSystemPrompt } from "./tools.ts";
 export { createHubContainerTools } from "./workspace-tools.ts";
 export { selectHubDefaultModel, selectHubThinkingLevel, resolveHubDefaults } from "./model-selection.ts";
 export { formatTranscriptForHub, latestAssistantSnippet, answerTranscriptQuestion } from "./transcript-summary.ts";
 
 let runtimePromise: Promise<HubRuntime> | undefined;
+let cachedHubThreads: readonly HubThreadSummary[] = [];
+let lastHubThreadsSignature = "";
+let unwatchRuntimeStatus: (() => void) | undefined;
+let refreshInFlight: Promise<void> | undefined;
+let refreshQueued = false;
+
+export function currentHubSidebarThreads(): readonly HubThreadSummary[] {
+  return cachedHubThreads;
+}
+
+function hubThreadsSignature(threads: readonly HubThreadSummary[]): string {
+  return JSON.stringify(threads.map((t) => [
+    t.threadId,
+    t.title,
+    t.busy,
+    t.requestingAttention,
+    t.projectId ?? "",
+    t.launchedWorkspaceIds,
+    t.updatedAt,
+  ]));
+}
+
+async function syncHubSidebarThreads(runtime: HubRuntime): Promise<void> {
+  if (refreshInFlight) {
+    refreshQueued = true;
+    await refreshInFlight;
+    return;
+  }
+  refreshInFlight = (async () => {
+    try {
+      do {
+        refreshQueued = false;
+        const threads = await runtime.listThreads();
+        const signature = hubThreadsSignature(threads);
+        cachedHubThreads = threads;
+        if (signature !== lastHubThreadsSignature) {
+          lastHubThreadsSignature = signature;
+          maybeHubHost()?.invalidateShell?.();
+        }
+      } while (refreshQueued);
+    } finally {
+      refreshInFlight = undefined;
+    }
+  })();
+  await refreshInFlight;
+}
 
 function getHubRuntime(): Promise<HubRuntime> {
   return runtimePromise ??= HubRuntime.open({
     renderThreadControls: (threadId, busy) => hubComposerControlRegions(threadId, busy),
+  }).then(async (runtime) => {
+    unwatchRuntimeStatus?.();
+    unwatchRuntimeStatus = runtime.subscribeStatus(() => {
+      void syncHubSidebarThreads(runtime).catch(() => {});
+    });
+    await syncHubSidebarThreads(runtime);
+    return runtime;
   }).catch((error) => {
     runtimePromise = undefined;
     throw error;
@@ -36,6 +89,10 @@ export const agentsInTheCloudServerModule: WorkspaceModule = {
   initialize(context) {
     registerAgentToolPresentations(hubToolPresentations);
     context.events.on("agents_in_the_cloud_host_stopping", async () => {
+      unwatchRuntimeStatus?.();
+      unwatchRuntimeStatus = undefined;
+      cachedHubThreads = [];
+      lastHubThreadsSignature = "";
       const pending = runtimePromise;
       runtimePromise = undefined;
       if (pending) await (await pending).dispose();
@@ -50,44 +107,14 @@ export const agentsInTheCloudServerModule: WorkspaceModule = {
       const runtime = await getHubRuntime();
       const threadId = identifier.params.threadId;
       if (!threadId) {
-        const presentation = createLivePresentation(() => [
-          { target: hubSidebarStatusId, html: renderHubSidebarStatusInner(runtime.sidebarStatus()) },
-        ], 100);
-        const unwatch = runtime.subscribeStatus(() => presentation.invalidate());
-        const subscription = presentation.subscribe(listener, shown);
-        return {
-          unsubscribe() {
-            unwatch();
-            subscription.unsubscribe();
-            presentation.dispose();
-          },
-        };
+        await syncHubSidebarThreads(runtime);
+        listener("");
+        return { unsubscribe() {} };
       }
-      const renderList = async () => renderHubThreadListItems(await runtime.listThreads(), threadId, await hubHost().listProjects());
-      let cachedThreadsHtml = await renderList();
-      const listPresentation = createLivePresentation(() => [
-        { target: hubThreadListId, html: cachedThreadsHtml },
-        { target: hubSidebarStatusId, html: renderHubSidebarStatusInner(runtime.sidebarStatus()) },
-      ], 100);
-      const unwatchStatus = runtime.subscribeStatus(() => {
-        void renderList().then((html) => {
-          cachedThreadsHtml = html;
-          listPresentation.invalidate();
-        }).catch(() => {});
-      });
-      const listSub = listPresentation.subscribe(listener, shown);
-      const threadSub = await runtime.subscribeThread(threadId, listener, shown);
-      return {
-        unsubscribe() {
-          unwatchStatus();
-          listSub.unsubscribe();
-          threadSub.unsubscribe();
-          listPresentation.dispose();
-        },
-      };
+      return await runtime.subscribeThread(threadId, listener, shown);
     },
   }],
-  routes: [{ handle: createHubRouteHandler(getHubRuntime) }],
+  routes: [{ handle: createHubRouteHandler(getHubRuntime, syncHubSidebarThreads) }],
   openApiPaths: {
     "/hub": { get: { summary: "Open Hub orchestrator (active thread)", responses: { "200": { description: "Hub HTML, Turbo Stream, or JSON snapshot" } } } },
     "/hub/threads": {
