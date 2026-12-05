@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCustomModelsJson, getEnabledModels, loginPiOAuthProvider, setCustomModelsJson, setEnabledModels, validateModelProviderApiKey } from "../../src/server/pi-config-models.ts";
+import { isNoxModelProvider } from "../../src/server/nox-model-providers.ts";
 import { updateJsonSettings } from "@agents-in-the-cloud/core/json-settings";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 let dataDir: string;
@@ -95,16 +96,51 @@ describe("custom Pi model configuration", () => {
     for (const model of official.getModels()) expect(runtime.getModel(model.provider, model.id)).toEqual(model);
   });
 
-  test("explicit Sol overrides and other provider settings are preserved", async () => {
+  test("ships GPT-6.2 Astra for OpenAI, Codex, and GitHub Copilot without adding API key auth to Codex", async () => {
+    await setCustomModelsJson("");
+    const runtime = await ModelRuntime.create({ modelsPath: join(dataDir, "pi-config", "models.json"), allowModelNetwork: false, refreshOnCreate: false });
+    expect(runtime.getError()).toBeUndefined();
+    expect(runtime.getModel("openai", "gpt-6.2-astra")).toMatchObject({
+      name: "GPT-6.2 Astra",
+      api: "openai-responses",
+      baseUrl: "https://api.openai.com/v1",
+      contextWindow: 272000,
+      maxTokens: 128000,
+    });
+    expect(runtime.getModel("openai-codex", "gpt-6.2-astra")).toMatchObject({
+      name: "GPT-6.2 Astra",
+      api: "openai-codex-responses",
+      baseUrl: "https://chatgpt.com/backend-api",
+      contextWindow: 272000,
+      maxTokens: 128000,
+    });
+    expect(runtime.getModel("github-copilot", "gpt-6.2-astra")).toMatchObject({
+      name: "GPT-6.2 Astra",
+      api: "openai-responses",
+      baseUrl: "https://api.individual.githubcopilot.com",
+      contextWindow: 1050000,
+      maxTokens: 128000,
+    });
+    expect(isNoxModelProvider("modal")).toBe(true);
+    expect(isNoxModelProvider("modal-kimi")).toBe(true);
+    expect(isNoxModelProvider("openai")).toBe(false);
+    expect(isNoxModelProvider("openai-codex")).toBe(false);
+    expect(isNoxModelProvider("github-copilot")).toBe(false);
+    expect(isNoxModelProvider("google")).toBe(false);
+  });
+
+  test("explicit Sol overrides and other provider settings are preserved alongside shipped Astra 6.2", async () => {
     const providers = { "openai-codex": { modelOverrides: { "gpt-6.1-sol": { contextWindow: 400000, maxTokens: 64000 }, "gpt-6-luna": { contextWindow: 100000 } } } };
     await setCustomModelsJson(JSON.stringify({ providers }));
     expect(JSON.parse(await getCustomModelsJson())).toEqual({ providers });
     const runtime = await ModelRuntime.create({ modelsPath: join(dataDir, "pi-config", "models.json"), allowModelNetwork: false, refreshOnCreate: false });
     expect(runtime.getModel("openai-codex", "gpt-6.1-sol")).toMatchObject({ contextWindow: 400000, maxTokens: 64000 });
     expect(runtime.getModel("openai-codex", "gpt-6-luna")!.contextWindow).toBe(100000);
+    expect(runtime.getModel("openai-codex", "gpt-6.2-astra")?.name).toBe("GPT-6.2 Astra");
     await setCustomModelsJson("");
     await runtime.refresh({ allowNetwork: false });
     expect(runtime.getModel("openai-codex", "gpt-6.1-sol")!.contextWindow).toBe(500000);
+    expect(runtime.getModel("openai-codex", "gpt-6.2-astra")?.name).toBe("GPT-6.2 Astra");
   });
   test("rejects malformed JSON and invalid Pi model definitions without replacing saved configuration", async () => {
     const valid = JSON.stringify({ providers: { "openai-codex": { models: [{ id: "future-model" }] } } });
@@ -131,7 +167,7 @@ describe("custom Pi model configuration", () => {
     const effective = JSON.parse(await readFile(join(dataDir, "pi-config", "models.json"), "utf8"));
 
     expect(result.skippedOfficialModels).toEqual([{ provider: "openai-codex", id: "gpt-6.1-sol" }]);
-    expect(effective.providers["openai-codex"].models).toEqual([{ id: "future-model", name: "Future model" }]);
+    expect(effective.providers["openai-codex"].models.map((entry: { id: string }) => entry.id)).toEqual(["gpt-6.2-astra", "future-model"]);
     expect(JSON.parse(await getCustomModelsJson()).providers["openai-codex"].models).toHaveLength(2);
   });
 

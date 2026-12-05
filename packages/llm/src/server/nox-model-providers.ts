@@ -9,6 +9,21 @@ const modalCompat = {
   supportsUsageInStreaming: true,
 };
 
+const astra62Cost = {
+  input: 8,
+  output: 40,
+  cacheRead: 0.4,
+  cacheWrite: 10,
+  tiers: [{ inputTokensAbove: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }],
+};
+
+const astra62ImageResize = {
+  maxWidth: 2000,
+  maxHeight: 2000,
+  maxBytes: 4718592,
+  jpegQuality: 80,
+};
+
 export const noxModelProviders: JsonObject = {
   modal: {
     name: "Modal · DeepSeek",
@@ -57,8 +72,91 @@ export const noxModelProviders: JsonObject = {
       cost: { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0 },
     }],
   },
+  openai: {
+    models: [{
+      id: "gpt-6.2-astra",
+      name: "GPT-6.2 Astra",
+      api: "openai-responses",
+      baseUrl: "https://api.openai.com/v1",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 272000,
+      maxTokens: 128000,
+      thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" },
+      compat: {
+        supportsStrictMode: true,
+        supportsOpenAIGrammarTools: true,
+        supportsAdditionalTools: true,
+        supportsToolSearch: true,
+        supportsMidConvoSystemMessages: true,
+        supportsExplicitPromptCacheMode: true,
+        supportsMidConvoEffort: true,
+      },
+      inputLimits: {
+        maxRequestBytes: 536870912,
+        images: { maxPerRequest: 1500, resize: astra62ImageResize },
+      },
+      cost: astra62Cost,
+    }],
+  },
+  "openai-codex": {
+    models: [{
+      id: "gpt-6.2-astra",
+      name: "GPT-6.2 Astra",
+      api: "openai-codex-responses",
+      baseUrl: "https://chatgpt.com/backend-api",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 272000,
+      maxTokens: 128000,
+      thinkingLevelMap: { off: null, minimal: "low", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" },
+      compat: {
+        supportsOpenAIGrammarTools: true,
+        supportsAdditionalTools: true,
+        supportsToolSearch: true,
+        supportsMidConvoSystemMessages: true,
+        supportsMidConvoEffort: true,
+      },
+      inputLimits: {
+        images: { resize: astra62ImageResize },
+      },
+      cost: astra62Cost,
+    }],
+  },
+  "github-copilot": {
+    models: [{
+      id: "gpt-6.2-astra",
+      name: "GPT-6.2 Astra",
+      api: "openai-responses",
+      baseUrl: "https://api.individual.githubcopilot.com",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1050000,
+      maxTokens: 128000,
+      headers: {
+        "User-Agent": "GitHubCopilotChat/0.35.0",
+        "Editor-Version": "vscode/1.107.0",
+        "Editor-Plugin-Version": "copilot-chat/0.35.0",
+        "Copilot-Integration-Id": "vscode-chat",
+      },
+      thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" },
+      compat: {
+        supportsStrictMode: true,
+        supportsMidConvoSystemMessages: true,
+        supportsAdditionalTools: true,
+        supportsOpenAIGrammarTools: true,
+        supportsMidConvoEffort: true,
+      },
+      inputLimits: {
+        images: { resize: astra62ImageResize },
+      },
+      cost: astra62Cost,
+    }],
+  },
 };
 
+const noxApiKeyProviders = new Set(["modal", "modal-kimi"]);
+
 export function isNoxModelProvider(provider: string): boolean {
-  return Object.hasOwn(noxModelProviders, provider);
+  return noxApiKeyProviders.has(provider);
 }

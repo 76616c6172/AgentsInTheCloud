@@ -137,6 +137,25 @@ function withoutOfficialModelDuplicates(providers: JsonObject, officialRuntime: 
   return { providers: filtered, skippedOfficialModels };
 }
 
+function mergeModelProviders(base: JsonObject, override: JsonObject): JsonObject {
+  const merged: JsonObject = { ...base };
+  for (const [providerId, value] of Object.entries(override)) {
+    const existing = merged[providerId];
+    if (!isJsonObject(existing) || !isJsonObject(value)) {
+      merged[providerId] = value;
+      continue;
+    }
+    const baseModels = Array.isArray(existing.models) ? existing.models : [];
+    const overrideModels = Array.isArray(value.models) ? value.models : [];
+    const overrideIds = new Set(overrideModels.flatMap((model) => isJsonObject(model) ? [jsonString(model.id) ?? ""] : []).filter(Boolean));
+    const models = [...baseModels.filter((model) => !isJsonObject(model) || !overrideIds.has(jsonString(model.id) ?? "")), ...overrideModels];
+    const provider: JsonObject = { ...existing, ...value };
+    if (models.length) provider.models = models;
+    merged[providerId] = provider;
+  }
+  return merged;
+}
+
 async function materializeCustomModelProviders(providers: JsonObject): Promise<CustomModelsSaveResult> {
   const official = await ModelRuntime.create({ modelsPath: null, allowModelNetwork: false, refreshOnCreate: false });
   const shipped = withoutOfficialModelDuplicates(noxModelProviders, official).providers;
@@ -146,7 +165,7 @@ async function materializeCustomModelProviders(providers: JsonObject): Promise<C
     }
   }
   const filtered = withoutOfficialModelDuplicates(providers, official);
-  await updateModelSettings((settings) => { settings.providers = { ...shipped, ...filtered.providers }; });
+  await updateModelSettings((settings) => { settings.providers = mergeModelProviders(shipped, filtered.providers); });
   return { skippedOfficialModels: filtered.skippedOfficialModels };
 }
 

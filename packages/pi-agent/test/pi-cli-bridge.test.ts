@@ -274,3 +274,33 @@ test("bridge-supplied Basic authentication protects the encoded credential as we
   expect(hooks.scrubResponseHeader(outbound.headers.get("authorization")!, outbound)).toBe("[REDACTED]");
   expect(hooks.scrubResponseHeader(encoded, outbound)).toBe("[REDACTED]");
 });
+
+test("exports GPT-6.2 Astra for OpenAI and Codex into Pi CLI configuration", async () => {
+  const openaiAstra: Model<Api> = {
+    ...model("openai", "openai-responses", "https://api.openai.com/v1"),
+    id: "gpt-6.2-astra",
+    name: "GPT-6.2 Astra",
+    thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" },
+  };
+  const codexAstra: Model<Api> = {
+    ...model("openai-codex", "openai-codex-responses", "https://chatgpt.com/backend-api"),
+    id: "gpt-6.2-astra",
+    name: "GPT-6.2 Astra",
+    thinkingLevelMap: { off: null, minimal: "low", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" },
+  };
+  const runtime = fixture([openaiAstra, codexAstra], {
+    openai: { auth: { apiKey: "sk-astra-secret" } },
+    "openai-codex": { auth: { apiKey: jwt("acct-astra-62") }, source: "OAuth" },
+  });
+  expect(await piCliModelUnavailableReason(runtime, { provider: "openai", id: "gpt-6.2-astra" })).toBeUndefined();
+  expect(await piCliModelUnavailableReason(runtime, { provider: "openai-codex", id: "gpt-6.2-astra" })).toBeUndefined();
+  const config = await createPiCliConfiguration(runtime, [
+    { provider: "openai", id: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
+    { provider: "openai-codex", id: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
+  ]);
+  expect(config.enabledModels).toEqual(["openai/gpt-6.2-astra", "openai-codex/gpt-6.2-astra"]);
+  expect(config.models.providers.openai!.models[0]!.id).toBe("gpt-6.2-astra");
+  expect(config.models.providers["openai-codex"]!.models[0]!.id).toBe("gpt-6.2-astra");
+  expect(JSON.stringify(config)).not.toContain("sk-astra-secret");
+  expect(JSON.stringify(config)).not.toContain("acct-astra-62");
+});
