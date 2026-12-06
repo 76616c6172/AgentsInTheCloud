@@ -24,6 +24,7 @@ interface TestAppOptions {
   provision?: ProvisionWorkspace;
   inspect?: (id: string) => Promise<string[]>;
   destroy?: (id: string) => Promise<void>;
+  reviewRuntime?: Parameters<typeof createWebApp>[0]["reviewRuntime"];
   persistParked?: (id: string, parked: boolean) => Promise<void>;
   events?: AgentsInTheCloudEventBus;
 }
@@ -73,6 +74,7 @@ export function createTestApp(options: TestAppOptions = {}) {
     provisionWorkspace: options.provision ?? (async () => {}),
     deletionReview: deletionReview(options.inspect ?? (async () => [])),
     destroyWorkspace: options.destroy ?? (async () => {}),
+    reviewRuntime: options.reviewRuntime,
     persistWorkspaceParked: options.persistParked ?? (async () => {}),
     logError: () => {},
   });
