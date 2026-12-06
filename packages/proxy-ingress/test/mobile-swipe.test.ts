@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { allowMobileSwipeScript, injectMobileSwipeBridge, mobileSwipeScriptPath } from "../src/ingress/mobile-swipe.ts";
+import { allowMobileSwipeScript, injectWorkspaceFrameBridge, mobileSwipeScriptPath } from "../src/ingress/mobile-swipe.ts";
 import { createWorkspaceIngress } from "@agents-in-the-cloud/proxy-ingress/server";
 
 test("bridge authorization preserves CSP restrictions and authorizes only its nonce or exact URL", () => {
@@ -23,7 +23,7 @@ test("bridge authorization does not disable existing unsafe-inline scripts or ev
 });
 
 test("HTML transformation invalidates byte validators, preserves cookies, and happens once across nested ingress", async () => {
-  const response = injectMobileSwipeBridge(new Response("<!doctype html><html><head></head><body></body></html>", {
+  const response = injectWorkspaceFrameBridge(new Response("<!doctype html><html><head></head><body></body></html>", {
     headers: {
       "content-type": "text/html; charset=utf-8", "content-length": "58", "etag": '"old"',
       "content-digest": "old", "content-security-policy": "script-src 'none'",
@@ -35,17 +35,23 @@ test("HTML transformation invalidates byte validators, preserves cookies, and ha
   expect(response.headers.get("content-digest")).toBeNull();
   expect(response.headers.get("set-cookie")).toBe("session=kept; HttpOnly");
   expect(response.headers.get("content-security-policy")).toMatch(/^script-src 'nonce-[A-Za-z0-9+/]+'$/);
-  expect(injectMobileSwipeBridge(response, "https://preview.example")).toBe(response);
-  await response.body!.cancel();
+  expect(injectWorkspaceFrameBridge(response, "https://preview.example")).toBe(response);
+  const nonce = response.headers.get("content-security-policy")!.split("'")[1]!.slice(6);
+  expect(await response.text()).toContain(`<head><script nonce="${nonce}" src="https://preview.example${mobileSwipeScriptPath}"></script>`);
 });
 
+test("headless preview fragments install capture listeners before the app's first script", async () => {
+  const app = '<script src="/app.js"></script>';
+  const response = injectWorkspaceFrameBridge(new Response(app, { headers: { "content-type": "text/html" } }), "https://preview.example");
+  expect(await response.text()).toMatch(/^<script nonce="[^"]+" src="https:\/\/preview.example\/\.agents-in-the-cloud\/mobile-swipe.js"><\/script><script src="\/app.js"/);
+});
 test("bridge leaves non-HTML, partial responses, redirects and errors untouched", () => {
   for (const response of [
     new Response("bytes", { headers: { "content-type": "application/octet-stream" } }),
     new Response("partial", { status: 206, headers: { "content-type": "text/html" } }),
     new Response("redirect", { status: 302, headers: { "content-type": "text/html" } }),
     new Response("error", { status: 500, headers: { "content-type": "text/html" } }),
-  ]) expect(injectMobileSwipeBridge(response, "https://preview.example")).toBe(response);
+  ]) expect(injectWorkspaceFrameBridge(response, "https://preview.example")).toBe(response);
 });
 
 for (const kind of ["fetch", "http"] as const) {

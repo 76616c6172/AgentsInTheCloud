@@ -1,6 +1,7 @@
 import { Value } from "typebox/value";
 import { inlineContentFrameMessage } from "../shared/inline-content-protocol.ts";
-import { frameScrollEvent, frameSelectionEvent, type FrameScrollDetail, type FrameSelectionDetail, type WorkspaceClientControllerConstructor } from "@agents-in-the-cloud/shared";
+import { phoneLayoutMediaQuery, frameScrollEvent, frameSelectionEvent, type FrameScrollDetail, type FrameSelectionDetail, type WorkspaceClientControllerConstructor } from "@agents-in-the-cloud/shared";
+import { matchDesktopHotkey, parseDesktopFrameMessage } from "@agents-in-the-cloud/shared/desktop-hotkeys";
 
 export function createInlineContentController(Controller: WorkspaceClientControllerConstructor) {
   return class extends Controller {
@@ -43,6 +44,11 @@ export function createInlineContentController(Controller: WorkspaceClientControl
       const channel = new MessageChannel(); this.port = channel.port1;
       this.port.onmessage = (event: MessageEvent) => {
         const data = event.data;
+        const desktop = parseDesktopFrameMessage(data);
+        if (desktop) {
+          this.frameTarget.dispatchEvent(new CustomEvent("inline-content:desktop-intent", { detail: desktop, bubbles: true }));
+          return;
+        }
         if (!Value.Check(inlineContentFrameMessage, data)) return;
         if (data.type === "ready") { clearTimeout(this.handshakeTimer); this.sendTheme(); this.frameTarget.hidden = false; this.statusTarget.hidden = true; }
         if (data.type === "size") {
@@ -50,7 +56,11 @@ export function createInlineContentController(Controller: WorkspaceClientControl
           if (data.overflow) { this.statusTarget.textContent = "This visual is wider than the conversation. Ask the agent to make it responsive."; this.statusTarget.hidden = false; }
         }
         if (data.type === "scroll") this.frameTarget.dispatchEvent(new CustomEvent<FrameScrollDetail>(frameScrollEvent, { detail: { deltaY: data.deltaY }, bubbles: true }));
-        if (data.type === "keydown") { const { type, ...init } = data; this.frameTarget.dispatchEvent(new KeyboardEvent(type, { ...init, bubbles: true, cancelable: true })); }
+        if (data.type === "keydown") {
+          const { type, ...init } = data;
+          const key = new KeyboardEvent(type, { ...init, bubbles: true, cancelable: true });
+          if (document.activeElement === this.frameTarget && (matchMedia(phoneLayoutMediaQuery).matches || !matchDesktopHotkey(key))) this.frameTarget.dispatchEvent(key);
+        }
         if (data.type === "selection" || data.type === "selection-cleared") {
           const detail = data.type === "selection" ? { text: data.text, code: data.code, rect: data.rect } : null;
           this.frameTarget.dispatchEvent(new CustomEvent<FrameSelectionDetail>(frameSelectionEvent, { detail, bubbles: true }));

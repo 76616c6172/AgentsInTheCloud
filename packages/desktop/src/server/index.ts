@@ -2,7 +2,7 @@ import { registerWorkspacePresenter } from "@agents-in-the-cloud/agent/server/to
 import { buttonHtml } from "@agents-in-the-cloud/design-system/button";
 import { copyButtonHtml } from "@agents-in-the-cloud/design-system/copy-button";
 import { Icons } from "@agents-in-the-cloud/design-system/icons";
-import { domId, escapeHtml, type WorkspaceModule, type WorkspaceWorkViewPresentation } from "@agents-in-the-cloud/shared";
+import { domId, escapeHtml, type WorkspaceServerModuleContext, type WorkspaceModule, type WorkspaceWorkViewPresentation } from "@agents-in-the-cloud/shared";
 import { createWorkspaceMetadataState, workspacePortBackend } from "@agents-in-the-cloud/workspace";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -10,6 +10,7 @@ import { createDesktopPresenter } from "./agent-tool.ts";
 import { desktopRuntime } from "./runtime.ts";
 import { desktopViewerResponse } from "./viewer.ts";
 
+let publishWorkspaceApp: WorkspaceServerModuleContext["publishWorkspaceApp"];
 const reference = { type: "desktop" };
 const referenceSchema = Type.Object({ type: Type.Literal("desktop") }, { additionalProperties: false });
 const stateSchema = Type.Object({ open: Type.Boolean() });
@@ -26,7 +27,7 @@ export const agentsInTheCloudServerModule: WorkspaceModule = {
     type: "desktop",
     parseReference: (value) => Value.Parse(referenceSchema, value),
     identity: () => "desktop",
-    render: ({ workspaceId }) => {
+    render: async ({ workspaceId }) => {
       const clipboardCopy = copyButtonHtml({ label: "Copy remote text to local clipboard", attributesHtml: 'data-desktop-pane-target="clipboardCopy" hidden' });
       const fullscreen = buttonHtml({ type: "button", variant: "secondary", content: { kind: "caption", caption: "Fullscreen" }, attributesHtml: 'data-desktop-pane-target="fullscreen" data-action="desktop-pane#toggleFullscreen" aria-pressed="false"' });
       const statuses = [["connecting", "Connecting", "running"], ["connected", "Connected", "success"], ["disconnected", "Disconnected · reconnecting", "warning"], ["starting", "Starting Desktop", "running"], ["stopped", "Desktop stopped", ""], ["failed", "Desktop failed", "danger"]]
@@ -49,7 +50,7 @@ export const agentsInTheCloudServerModule: WorkspaceModule = {
             </div>
             ${fullscreen}
           </div>
-          <iframe class="desktop-frame" data-desktop-pane-target="frame" data-controller="workspace-app-frame" data-workspace-app-frame-workspace-id-value="${escapeHtml(workspaceId)}" data-workspace-app-frame-app-key-value="desktop" data-action="load->desktop-pane#loaded desktop:navigating->desktop-pane#reset" title="Desktop view"></iframe>
+          <iframe data-desktop-frame-origin="${escapeHtml(await publishWorkspaceApp(workspaceId, "desktop"))}" class="desktop-frame" data-desktop-pane-target="frame" data-controller="workspace-app-frame" data-workspace-app-frame-workspace-id-value="${escapeHtml(workspaceId)}" data-workspace-app-frame-app-key-value="desktop" data-action="load->desktop-pane#loaded desktop:navigating->desktop-pane#reset" title="Desktop view"></iframe>
         </div>
       </section>`;
     },
@@ -64,6 +65,7 @@ export const agentsInTheCloudServerModule: WorkspaceModule = {
     },
   }],
   initialize(context) {
+    publishWorkspaceApp = context.publishWorkspaceApp;
     context.registerWorkspaceAppResolver(async (app, url) => {
       if (app.appKey !== "desktop") return undefined;
       if (url.pathname === "/websockify") return workspacePortBackend(app.workspaceId, 6080, "/");

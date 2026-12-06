@@ -29,6 +29,7 @@ function context() {
       registerSocketHandler: () => {},
       publishWorkspacePort: async () => { throw new Error("not used"); },
       publishWorkspaceFiles: async () => { throw new Error("not used"); },
+      publishWorkspaceApp: async () => { throw new Error("not used"); },
       registerWorkspaceAppResolver: () => {},
       registerProvisioningHook: () => {},
       onWorkspaceRemoved: () => {},

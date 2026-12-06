@@ -32,6 +32,7 @@ class DesktopController extends Controller {
 
   receive(event: MessageEvent): void {
     if (event.source !== window.parent || event.origin !== this.params.get("parentOrigin")) return;
+    if (event.data?.kind === "agents-in-the-cloud:focus-surface" && document.hasFocus()) this.screenTarget.querySelector("canvas")?.focus();
     if (event.data?.type === "agents-in-the-cloud:desktop:status-request") {
       this.report(this.phase, this.detail);
     } else if (Value.Check(desktopClipboardSetMessage, event.data) && event.data.token === this.params.get("statusToken") && this.phase === "connected") {
@@ -62,6 +63,7 @@ class DesktopController extends Controller {
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const rfb = new RFB(this.screenTarget, url.toString());
     this.rfb = rfb;
+    if (document.hasFocus()) this.screenTarget.querySelector("canvas")?.focus();
     rfb.background = getComputedStyle(document.body).backgroundColor;
     rfb.scaleViewport = true;
     rfb.resizeSession = false;
