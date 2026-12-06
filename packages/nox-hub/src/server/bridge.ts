@@ -1,5 +1,6 @@
 import type { AgentsInTheCloudEventBus } from "@agents-in-the-cloud/core";
 import type { AgentSendMessageResult, ControlledAgentSummary } from "@agents-in-the-cloud/agent/server";
+import type { WorkspaceDeletionAssessment } from "@agents-in-the-cloud/shared";
 import type { TranscriptItem } from "@agents-in-the-cloud/agent/server/transcript";
 
 export interface HubProjectSummary {
@@ -75,6 +76,12 @@ export interface HubWaitResult {
   workspaces: HubWorkspaceSummary[];
 }
 
+export type HubWorkspaceDeleteResult =
+  | { status: "scheduled" }
+  | Extract<WorkspaceDeletionAssessment, { status: "blocked" }>
+  | { status: "failed"; error: string }
+  | { status: "conflict"; reason: "already_deleting" | "stale_fingerprint" };
+
 export interface HubHostBridge {
   readonly events?: AgentsInTheCloudEventBus;
   listProjects(): Promise<HubProjectSummary[]>;
@@ -83,6 +90,7 @@ export interface HubHostBridge {
   getWorkspace(workspaceId: string): Promise<HubWorkspaceSummary>;
   createWorkspace(options: HubCreateWorkspaceOptions): Promise<HubCreatedWorkspace>;
   parkWorkspace(workspaceId: string, parked: boolean): Promise<HubWorkspaceSummary>;
+  deleteWorkspace(workspaceId: string, options?: { force?: boolean; fingerprint?: string }): Promise<HubWorkspaceDeleteResult>;
   listAgents(workspaceId: string): Promise<ControlledAgentSummary[]>;
   readTranscript(workspaceId: string, agentId?: string): Promise<{ agent: ControlledAgentSummary; items: readonly TranscriptItem[] }>;
   sendMessage(workspaceId: string, options: {

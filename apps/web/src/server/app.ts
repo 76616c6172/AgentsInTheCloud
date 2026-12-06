@@ -122,7 +122,10 @@ export function createWebApp(deps: WebAppDeps): WebApp {
   const deletionReview = deps.deletionReview ?? moduleDeletionReviews[0]!;
   const deletion = createWorkspaceDeletion({
     registry,
-    inspect: (id) => deletionReview.inspect(id),
+    inspect: async (id) => {
+      await serializePresentationMutation(id, () => updateWorkspaceParked(requireWorkspace(id), false));
+      return deletionReview.inspect(id);
+    },
     destroy: deps.destroyWorkspace,
     cancelPreparation: (id) => provisioning.cancel(id),
     changed: invalidatePresentation,
@@ -984,6 +987,19 @@ export function createWebApp(deps: WebAppDeps): WebApp {
     return turboStreamResponse("");
   }
 
+  async function updateWorkspaceParked(entry: WorkspaceEntry, parked: boolean): Promise<void> {
+    if (entry.parked === parked) return;
+    if (parked) parking.add(entry.id);
+    try {
+      await persistWorkspaceParked(entry.id, parked);
+    } finally {
+      parking.delete(entry.id);
+    }
+    suppressParkedStateCallbacks = true;
+    registry.setParked(entry.id, parked);
+    suppressParkedStateCallbacks = false;
+  }
+
   async function requestWorkspaceParkedState(id: string, parked: boolean, force = false): Promise<
     { kind: "confirmation"; workViews: WorkspaceWorkViewState[] } | { kind: "updated"; stream: string }
   > {
@@ -993,17 +1009,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
       const affected = parked ? (await workspacePresentationBundle(id)).storedWorkViews.filter(({ reference }) => reference.type === "terminal" || reference.type === "vscode") : [];
       if (affected.length && !force) return { kind: "confirmation", workViews: affected };
       for (const { reference } of affected) await closeWorkView(id, reference);
-      if (entry.parked !== parked) {
-        if (parked) parking.add(id);
-        try {
-          await persistWorkspaceParked(id, parked);
-        } finally {
-          parking.delete(id);
-        }
-        suppressParkedStateCallbacks = true;
-        registry.setParked(id, parked);
-        suppressParkedStateCallbacks = false;
-      }
+      await updateWorkspaceParked(entry, parked);
       const parkConfirmationDismissal = parked ? dismissWorkspaceParkConfirmationTurboStream(id) : "";
       const stream = `${parkConfirmationDismissal}`;
       invalidatePresentation();
@@ -1369,6 +1375,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
   configureHubHost(createNoxHubBridge({
     events: deps.events,
     registry,
+    requestWorkspaceDeletion: deletion.request,
     createWorkspace: (command) => createWorkspaceFromCommand(command),
     parkWorkspace: async (workspaceId, parked) => { await requestWorkspaceParkedState(workspaceId, parked, true); },
     resolveTemplate: (reference) => workspaceTemplateRoutes.byReference(reference),

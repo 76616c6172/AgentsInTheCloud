@@ -1,9 +1,8 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT, dummyToolApi } from "../support/tool-call.ts";
 import {
   clearAgentTypeControls,
   listWorkspaceControlledAgents,
@@ -30,9 +29,6 @@ afterEach(async () => {
   clearAgentTypeControls();
   for (const close of cleanup.splice(0).reverse()) await close();
 });
-
-// SAFETY: Hub tool unit tests do not access ToolExecutionApi members.
-const dummyToolApi = {} as ToolExecutionApi;
 
 function fakeHostBridge() {
   const created: Array<Parameters<HubHostBridge["createWorkspace"]>[0]> = [];
@@ -113,6 +109,7 @@ function fakeHostBridge() {
       workspaces.push(summary);
       return { id, title: summary.title, url: summary.url, agentTypeId: options.agentTypeId ?? "pi", state: "provisioning" };
     },
+    deleteWorkspace: mock(async () => ({ status: "scheduled" as const })),
     async parkWorkspace(id, parked) {
       const ws = workspaces.find((item) => item.id === id)!;
       ws.parked = parked;
@@ -281,6 +278,10 @@ describe("Transcript summary and Hub tools", () => {
     );
     expect(created[0]?.projectId).toBe("proj-alpha");
 
+    await expect(
+      tools.get("delete_workspace")!.execute({ workspace_id: "ws-other", force: true }, dummyToolApi, BACKGROUND_CONTEXT),
+    ).rejects.toThrow("outside this Hub thread's scoped project");
+    expect(host.deleteWorkspace).not.toHaveBeenCalled();
     await expect(
       tools.get("read_workspace")!.execute({ workspace_id: "ws-other" }, dummyToolApi, BACKGROUND_CONTEXT),
     ).rejects.toThrow("outside this Hub thread's scoped project");

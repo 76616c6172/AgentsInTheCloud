@@ -6,7 +6,7 @@ import { createHubRouteHandler } from "./routes.ts";
 import { HubRuntime, hubWorkspaceSyntheticId, type HubThreadSummary } from "./runtime.ts";
 import { hubToolPresentations } from "./tool-presentation.ts";
 
-export { configureHubHost, type HubHostBridge, type HubProjectSummary, type HubTemplateSummary, type HubWorkspaceState, type HubWorkspaceSummary, type HubCreateWorkspaceOptions, type HubCreatedWorkspace, type HubWaitOptions, type HubWaitResult } from "./bridge.ts";
+export { configureHubHost, type HubHostBridge, type HubProjectSummary, type HubTemplateSummary, type HubWorkspaceState, type HubWorkspaceSummary, type HubWorkspaceDeleteResult, type HubCreateWorkspaceOptions, type HubCreatedWorkspace, type HubWaitOptions, type HubWaitResult } from "./bridge.ts";
 export { HubContainerPool, createDockerHubContainerBackend, type HubContainerBackend } from "./container-pool.ts";
 export { hubHostId, noxHubIconHtml } from "./render.ts";
 export { HubRuntime, hubWorkspaceSyntheticId, type HubThreadSummary } from "./runtime.ts";
