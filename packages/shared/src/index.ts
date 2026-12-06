@@ -185,6 +185,7 @@ export interface WorkspaceModuleCommandHandler<Input = unknown> {
 export const workspaceModuleModalFrameId = "workspace_module_modal_host";
 
 export interface WorkspaceModuleRouteContext {
+  readDeletionEvidence(workspaceId: string, read: () => Promise<Response>): Promise<Response>;
   renderPage?(body: string): Response;
   events?: AgentsInTheCloudEventBus;
   openWorkView(workspaceId: string, reference: WorkspaceWorkViewReference, options?: { select?: boolean }): Promise<Response>;

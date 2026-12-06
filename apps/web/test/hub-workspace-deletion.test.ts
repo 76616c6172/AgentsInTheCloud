@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { createHubTools } from "@agents-in-the-cloud/nox-hub/server";
 import { assignWorkspaceToProject, createProject } from "@agents-in-the-cloud/nox-projects/server";
 import { BACKGROUND_CONTEXT, dummyToolApi } from "../../../packages/nox-hub/test/support/tool-call.ts";
-import { createTestApp, deferred, temporaryAgentsInTheCloudDataDir } from "./support/test-web-app.ts";
+import { createTestApp, deferred, postJson, temporaryAgentsInTheCloudDataDir } from "./support/test-web-app.ts";
 
 const dataDir = temporaryAgentsInTheCloudDataDir();
 beforeEach(dataDir.setUp);
@@ -22,7 +22,10 @@ function deleteTool(projectId?: string) {
 test.each(["running", "parked", "setup_failed"])("delete_workspace schedules an in-scope %s worker", async state => {
   const calls: string[] = [];
   const { registry } = createTestApp({
-    persistParked: async (id, parked) => { calls.push(`park ${id} ${parked}`); },
+    reviewRuntime: {
+      start: async id => { calls.push(`start ${id}`); },
+      stop: async id => { calls.push(`stop ${id}`); },
+    },
     inspect: async (id) => { calls.push(`inspect ${id}`); return []; },
     destroy: async (id) => { calls.push(`destroy ${id}`); },
   });
@@ -34,10 +37,58 @@ test.each(["running", "parked", "setup_failed"])("delete_workspace schedules an 
   expect(await deleteTool(project.id)("worker")).toEqual({ status: "scheduled", workspace_id: "worker" });
   while (registry.get("worker")) await Bun.sleep(1);
   expect(calls).toEqual([
-    ...(state === "parked" ? ["park worker false"] : []),
-    ...(state === "setup_failed" ? [] : ["inspect worker"]),
+    ...(state === "parked" ? ["start worker"] : []),
+    "inspect worker",
+    ...(state === "parked" ? ["stop worker"] : []),
     "destroy worker",
   ]);
+});
+
+test("a failed restart does not discard unreviewed work without force", async () => {
+  const destroy = mock(async () => {});
+  const { registry } = createTestApp({ inspect: async () => ["unpushed commit"], destroy });
+  await registry.seed([{ id: "worker", title: null }]);
+  registry.startProvisioning("worker");
+  registry.setProvisioningState("worker", "failed", "restart failed");
+  const remove = deleteTool();
+  expect(await remove("worker", { force: false })).toMatchObject({ status: "blocked", details: { risks: ["unpushed commit"] } });
+  expect(destroy).not.toHaveBeenCalled();
+  expect((await remove("worker", { force: true })).status).toBe("scheduled");
+  while (registry.get("worker")) await Bun.sleep(1);
+  expect(destroy).toHaveBeenCalledTimes(1);
+});
+
+test.each(["cancel", "fingerprint", "force", "inspection failure"])("parked deletion review: %s", async decision => {
+  let started = false;
+  const start = mock(async () => { started = true; });
+  const stop = mock(async () => { started = false; });
+  const persistParked = mock(async () => {});
+  const destroy = mock(async () => {});
+  const { app, registry } = createTestApp({ reviewRuntime: { start, stop }, persistParked, destroy, inspect: async () => {
+    expect(started).toBe(true);
+    if (decision === "inspection failure") throw new Error("Git unavailable");
+    return ["uncommitted file"];
+  } });
+  await registry.seed([{ id: "worker", title: null, parked: true }]);
+  const remove = deleteTool();
+  const result = await remove("worker", { force: false });
+  const status = decision === "inspection failure" ? "failed" : "blocked";
+  expect(result.status).toBe(status);
+  expect(registry.get("worker")).toMatchObject({ parked: true, phase: { kind: "deletingPhase", deletion: { status } } });
+  expect(started).toBe(false);
+  expect(destroy).not.toHaveBeenCalled();
+  if (decision === "cancel" || decision === "inspection failure") {
+    expect(await (await app.fetch(postJson("/workspaces/worker/delete/cancel", {}))).json()).toEqual({ cancelled: true });
+    expect(registry.get("worker")).toMatchObject({ parked: true, phase: { kind: "runningPhase" } });
+    expect(destroy).not.toHaveBeenCalled();
+  } else {
+    expect((await remove("worker", decision === "force" ? { force: true } : { fingerprint: result.fingerprint })).status).toBe("scheduled");
+    while (registry.get("worker")) await Bun.sleep(1);
+    expect(destroy).toHaveBeenCalledTimes(1);
+  }
+  expect(start).toHaveBeenCalledTimes(decision === "fingerprint" ? 2 : 1);
+  expect(stop).toHaveBeenCalledTimes(start.mock.calls.length);
+  expect(persistParked).not.toHaveBeenCalled();
 });
 
 test.each(["fingerprint", "force"])("blocked deletion returns evidence and accepts a %s retry", async confirmation => {
@@ -78,6 +129,6 @@ test("a failed safety check reports its error without scheduling destruction", a
   const destroy = mock(async () => {});
   const { registry } = createTestApp({ inspect: async () => { throw new Error("Git unavailable"); }, destroy });
   await registry.seed([{ id: "worker", title: "Worker" }]);
-  expect(await deleteTool()("worker")).toEqual({ status: "failed", workspace_id: "worker", error: "Git unavailable" });
+  expect(await deleteTool()("worker")).toEqual({ status: "failed", workspace_id: "worker", error: expect.stringMatching(/Safety review failed: Git unavailable.*force: true/) });
   expect(destroy).not.toHaveBeenCalled();
 });

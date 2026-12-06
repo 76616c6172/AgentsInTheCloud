@@ -194,7 +194,7 @@ export function createNoxHubBridge(deps: NoxHubBridgeDependencies): HubHostBridg
         const result = await deps.requestWorkspaceDeletion(workspaceId, options);
         if (result.deleted) return { status: "scheduled" };
         if (result.blocked) return { status: "blocked", fingerprint: result.fingerprint, details: result.details };
-        return { status: "failed", error: result.error };
+        return { status: "failed", error: `Safety review failed: ${result.error}. Retry the review or use force: true to discard this thread without checking it.` };
       } catch (error) {
         if (error instanceof WorkspaceDeletionConflict) return { status: "conflict", reason: error.reason };
         throw error;

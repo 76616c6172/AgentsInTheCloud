@@ -89,7 +89,7 @@ export function createWorkspaceDeletion(options: {
     }
     if (entry.phase.deletion?.status === "blocked" && !input.force) return { deleted: false, blocked: true, fingerprint: entry.phase.deletion.fingerprint, details: evidence.get(id)! };
     const retryForced = entry.phase.deletion?.status === "failed" && entry.phase.deletion.operation === "deleting" ? entry.phase.deletion.forced : undefined;
-    if (input.force || (entry.phase.kind === "provisioningPhase" && entry.phase.status === "failed") || retryForced !== undefined) return schedule(id, input.force === true || retryForced === true);
+    if (input.force || retryForced !== undefined) return schedule(id, input.force === true || retryForced === true);
     return check(id);
   }
 

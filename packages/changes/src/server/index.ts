@@ -205,10 +205,13 @@ export const agentsInTheCloudServerModule: WorkspaceModule = {
       invalidateWorkspace(workspaceId);
       return operation === "copied" ? turboStreamResponse(replace(deletionCommentsId(workspaceId), renderDeletionComments(workspaceId, reviewComments.list(workspaceId)))) : commentsResponse(workspaceId, state, key);
     }
-    let match = matchRoute(url, /^\/workspaces\/([^/]+)\/changes\/deletion\/file$/);
-    if (match) return request.method === "GET" ? await deletionReviewFileResponse(match[0]!, url) : textResponse("Method not allowed", { status: 405 });
-    match = matchRoute(url, /^\/workspaces\/([^/]+)\/changes\/deletion\/commit$/);
-    if (match) return request.method === "GET" ? await deletionReviewCommitResponse(match[0]!, url) : textResponse("Method not allowed", { status: 405 });
+    let match = matchRoute(url, /^\/workspaces\/([^/]+)\/changes\/deletion\/(file|commit)$/);
+    if (match) {
+      if (request.method !== "GET") return textResponse("Method not allowed", { status: 405 });
+      const id = match[0]!;
+      const read = match[1] === "file" ? deletionReviewFileResponse : deletionReviewCommitResponse;
+      return context.readDeletionEvidence(id, () => read(id, url));
+    }
     match = matchRoute(url, /^\/workspaces\/([^/]+)\/changes\/(file|image|unchanged|unchanged-media)$/);
     if (match) {
       if (request.method !== "GET") return textResponse("Method not allowed", { status: 405 });
