@@ -28,6 +28,7 @@ export function colors(): Record<string, string> {
 
 class RuntimeController extends Controller {
   private port?: MessagePort;
+  private desktopMessage = (event: Event): void => { if (event instanceof MessageEvent) this.port?.postMessage(event.data); };
   private resize = new ResizeObserver(() => this.report());
   private mutations = new MutationObserver(() => this.observe());
   private scheduled = 0;
@@ -36,6 +37,7 @@ class RuntimeController extends Controller {
   private selected = false;
   connect(): void {
     document.addEventListener("selectionchange", this.selectionChanged);
+    document.addEventListener("inline-content:desktop-message", this.desktopMessage);
     window.addEventListener("message", this.handshake);
     document.addEventListener("click", this.link);
     window.addEventListener("wheel", this.wheel, { passive: true });
@@ -51,6 +53,7 @@ class RuntimeController extends Controller {
   }
   disconnect(): void {
     document.removeEventListener("selectionchange", this.selectionChanged);
+    document.removeEventListener("inline-content:desktop-message", this.desktopMessage);
     cancelAnimationFrame(this.selectionFrame);
     window.removeEventListener("message", this.handshake);
     document.removeEventListener("click", this.link);

@@ -1,5 +1,5 @@
 import { ingressErrorPage } from "./error-page.ts";
-import { injectMobileSwipeBridge, mobileSwipeScriptPath, mobileSwipeScriptResponse } from "./mobile-swipe.ts";
+import { injectWorkspaceFrameBridge, mobileSwipeScriptPath, mobileSwipeScriptResponse } from "./mobile-swipe.ts";
 import { errorCategory, UnknownWorkspaceAppError, WorkspaceAuthenticationError, WorkspaceConnectionError, WorkspaceUpstreamError } from "./failure.ts";
 import { createLocalOriginPublisher, type ParentOriginPublisher } from "./parent.ts";
 import { adaptLocalAppResponse, localAppHost, translateLocalAppOrigin } from "./local-app.ts";
@@ -45,7 +45,7 @@ export interface IngressStatus {
 export interface WorkspaceIngress {
   initialize(): Promise<void>;
   publishPort(workspaceId: string, port: number, protocol?: "http" | "https", hostname?: string): Promise<string>;
-  publishFiles(workspaceId: string): Promise<string>;
+  publishApp(workspaceId: string, appKey: string): Promise<string>;
   openCanonical(app: WorkspaceAppRef, pathAndSearch: string): Promise<Response>;
   stopWorkspace(workspaceId: string): Promise<void>;
   stopAll(): Promise<void>;
@@ -241,7 +241,7 @@ export function createWorkspaceIngress(options: WorkspaceIngressOptions): Worksp
       }
       if (backend.kind === "fetch") {
         let response = adaptWorkspaceResponse(await backend.fetch(request));
-        if (request.method !== "HEAD") response = injectMobileSwipeBridge(response, appPublicOrigin(lease, request));
+        if (request.method !== "HEAD") response = injectWorkspaceFrameBridge(response, appPublicOrigin(lease, request));
         lease.lastFailure = undefined;
         recentFailures.delete(appIdentity(lease.app));
         return trackResponse(lease, response);
@@ -271,7 +271,7 @@ export function createWorkspaceIngress(options: WorkspaceIngressOptions): Worksp
       if (backend.adaptResponse) response = await backend.adaptResponse(response, request);
       response = adaptLocalAppResponse(backend, response, appPublicOrigin(lease, request));
       response = adaptWorkspaceResponse(response);
-      if (method !== "HEAD") response = injectMobileSwipeBridge(response, appPublicOrigin(lease, request));
+      if (method !== "HEAD") response = injectWorkspaceFrameBridge(response, appPublicOrigin(lease, request));
       lease.lastFailure = undefined;
       recentFailures.delete(appIdentity(lease.app));
       return trackResponse(lease, response);
@@ -307,9 +307,9 @@ export function createWorkspaceIngress(options: WorkspaceIngressOptions): Worksp
       return (await ensureLease({ workspaceId, appKey: workspacePortAppKey(port, hostname) }, protocol)).origin;
     },
 
-    async publishFiles(workspaceId) {
+    async publishApp(workspaceId, appKey) {
       await options.resolveWorkspace(workspaceId);
-      return (await ensureLease({ workspaceId, appKey: "file" })).origin;
+      return (await ensureLease({ workspaceId, appKey })).origin;
     },
 
     async openCanonical(app, pathAndSearch) {

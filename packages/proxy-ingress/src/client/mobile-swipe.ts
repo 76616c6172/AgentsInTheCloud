@@ -1,6 +1,7 @@
 import { Application, Controller, defaultSchema } from "@hotwired/stimulus";
 import { phoneLayoutMediaQuery } from "@agents-in-the-cloud/shared";
 import { isMobileSwipeMessage, mobileSwipeMessage, observeMobileSwipe, type MobileSwipeDirection } from "@agents-in-the-cloud/shared/mobile-swipe";
+import { installDesktopFrameBridge } from "@agents-in-the-cloud/shared/desktop-frame-bridge";
 
 class FrameSwipeController extends Controller<HTMLElement> {
   private parentOrigin?: string;
@@ -45,6 +46,7 @@ class FrameSwipeController extends Controller<HTMLElement> {
 }
 
 if (window.parent !== window && !document.documentElement.hasAttribute("data-aic-swipe-controller")) {
+  installDesktopFrameBridge();
   document.documentElement.setAttribute("data-aic-swipe-controller", "frame-swipe");
   const application = Application.start(document.documentElement, {
     ...defaultSchema,

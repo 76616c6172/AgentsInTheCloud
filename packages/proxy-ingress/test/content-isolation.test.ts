@@ -11,6 +11,7 @@ function freePort(): number {
 const paths = [
   ["/workspaces/one/files/work/host-demo.html?x=1", "file", "/work/host-demo.html?x=1"],
   ["/workspaces/one/ports/8377/demo?x=1", "port-8377", "/demo?x=1"],
+  ["/workspaces/one/apps/desktop/", "desktop", "/"],
   ["/workspaces/one/apps/vscode/demo?x=1", "vscode", "/demo?x=1"],
 ] as const;
 
@@ -38,6 +39,7 @@ for (const [path, appKey, target] of paths) {
       expect(response.headers.get("cache-control")).toBe("no-store");
       const location = new URL(response.headers.get("location")!);
       expect(location.origin).not.toBe(origin);
+      expect(await ingress.publishApp("one", appKey)).toBe(location.origin);
       expect(`${location.pathname}${location.search}`).toBe(target);
       expect(await (await fetch(location)).text()).toBe(`workspace:${target}`);
       expect(reads).toEqual([appKey]);
@@ -225,7 +227,9 @@ for (const kind of ["fetch", "http"] as const) {
         expect(response.headers.get("x-workspace-header")).toBe("preserved");
         expect(response.headers.get("content-type")).toBe("text/html");
         if (status === 302) expect(new URL(response.headers.get("location")!, response.url).pathname).toBe("/200");
-        expect(await response.text()).toBe(status === 204 ? "" : "untrusted workspace bytes");
+        const body = await response.text();
+        if (status === 200) expect(body).toMatch(/^untrusted workspace bytes<script nonce="[^"]+" src="[^\"]+\/\.agents-in-the-cloud\/mobile-swipe\.js"><\/script>$/);
+        else expect(body).toBe(status === 204 ? "" : "untrusted workspace bytes");
       }
     } finally { upstream.stop(true); await ingress.stopAll(); }
   });

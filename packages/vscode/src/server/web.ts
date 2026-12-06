@@ -1,11 +1,13 @@
 import { Icons } from "@agents-in-the-cloud/design-system/icons";
 import type { JsonValue } from "@agents-in-the-cloud/core";
-import { turboStreamResponse, type WorkspaceFileTarget, type WorkspaceModuleRouteContext, type WorkspaceCommandContribution, type WorkspaceModule, type WorkspaceWorkViewPresentation, type WorkspaceWorkViewReference } from "@agents-in-the-cloud/shared";
+import { turboStreamResponse, type WorkspaceFileTarget, type WorkspaceModuleRouteContext, type WorkspaceServerModuleContext, type WorkspaceCommandContribution, type WorkspaceModule, type WorkspaceWorkViewPresentation, type WorkspaceWorkViewReference } from "@agents-in-the-cloud/shared";
 import { renderVSCodeView, vscodeViewKey, renderVSCodeNavigationSignal, vscodeFileNavigationStream } from "./render.ts";
 import { createWorkspaceVSCodeView, deleteWorkspaceVSCodeState, deleteWorkspaceVSCodeView, listWorkspaceVSCodeViews, openFileInConnectedVSCodeWindows, type WorkspaceVSCodeView } from "./workspace-vscode.ts";
 import { patchVSCodeWorkspaceAppResponse, resolveVSCodeWorkspaceAppBackend, vscodeAppKey } from "./proxy.ts";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
+
+let publishWorkspaceApp: WorkspaceServerModuleContext["publishWorkspaceApp"];
 
 function vscodeWorkViewPresentation(view: WorkspaceVSCodeView): WorkspaceWorkViewPresentation {
   return {
@@ -46,15 +48,16 @@ export const vscodeWorkspaceModule: WorkspaceModule = {
     type: "vscode",
     parseReference: parseVSCodeReference,
     identity: (reference: { type: "vscode"; title: string }) => reference.title,
-    render: ({ workspaceId, reference }: { workspaceId: string; reference: VSCodeWorkViewReference }) => {
+    render: async ({ workspaceId, reference }: { workspaceId: string; reference: VSCodeWorkViewReference }) => {
       const view = listWorkspaceVSCodeViews(workspaceId).find((candidate) => candidate.title === reference.title);
       if (!view) throw new Error(`VS Code view not found: ${reference.title}`);
-      return renderVSCodeView(workspaceId, view.title);
+      return renderVSCodeView(workspaceId, view.title, await publishWorkspaceApp(workspaceId, vscodeAppKey));
     },
     close: ({ workspaceId, reference }: { workspaceId: string; reference: { type: "vscode"; title: string } }) => deleteWorkspaceVSCodeView(workspaceId, reference.title),
   }],
   staticFiles: { "/vscode.css": { url: new URL("../client/style.css", import.meta.url), contentType: "text/css; charset=utf-8" } },
   initialize(context) {
+    publishWorkspaceApp = context.publishWorkspaceApp;
     context.registerWorkspaceAppResolver(async (app, requestUrl) => app.appKey === vscodeAppKey
       ? {
           ...await resolveVSCodeWorkspaceAppBackend(app, requestUrl),

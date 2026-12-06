@@ -4,6 +4,8 @@ import { Icons } from "@agents-in-the-cloud/design-system/icons";
 import { escapeHtml, isApplePlatform, type WorkspaceClientCommand, type WorkspacePaletteItem } from "@agents-in-the-cloud/shared";
 import { Controller } from "@hotwired/stimulus";
 import { formatShortcutBinding } from "../shortcut-binding.ts";
+import { desktopHotkeys } from "@agents-in-the-cloud/shared/desktop-hotkeys";
+import { DesktopFocus } from "./desktop-focus.ts";
 import { submitFormWithFirstButton } from "./form-submission.ts";
 import { clientHooks, type PaletteResult } from "./workspace-client-hooks.ts";
 import { controllerForElement, registerWorkspaceControllers, workspaceSelectionController, workspaceNavigationController } from "./workspace-controller-registry.ts";
@@ -12,6 +14,7 @@ type WorkspaceCommandRegistration = Omit<WorkspaceClientCommand, "run">;
 
 const shortcutAliases = new Map([
   ["agents-in-the-cloud.open-palette", ["Control+KeyO", "Control+KeyK"]],
+  ...desktopHotkeys.flatMap(({ binding, alias }): [string, string[]][] => alias ? [[`desktop-pane.${binding}`, [alias]]] : []),
   ["workspace-pane.toggle", ["F1"]],
   ["work-pane.toggle-focus", ["F3"]],
 ]);
@@ -21,6 +24,7 @@ function commandBindings(command: WorkspaceClientCommand): readonly string[] {
 }
 
 class AgentsInTheCloudShortcutsController extends Controller<HTMLElement> {
+  private focusOwner!: DesktopFocus;
   private shortcutOverlayTimer: ReturnType<typeof setTimeout> | undefined;
   private shortcutOverlay: HTMLElement | undefined;
   private shortcutOverlayPointerInside = false;
@@ -33,6 +37,8 @@ class AgentsInTheCloudShortcutsController extends Controller<HTMLElement> {
   private paletteSearchSeq = 0;
 
   connect(): void {
+    this.focusOwner = new DesktopFocus(this.element);
+    this.focusOwner.connect();
     this.registerBuiltinCommands();
     clientHooks.registerPaletteProvider({
       id: "agents-in-the-cloud.commands",
@@ -63,6 +69,7 @@ class AgentsInTheCloudShortcutsController extends Controller<HTMLElement> {
   }
 
   disconnect(): void {
+    this.focusOwner.disconnect();
     window.removeEventListener("keydown", this.keydown, true);
     window.removeEventListener("keyup", this.keyup, true);
     window.removeEventListener("blur", this.shortcutBlur);
@@ -71,6 +78,7 @@ class AgentsInTheCloudShortcutsController extends Controller<HTMLElement> {
   }
 
   private readonly keydown = (event: KeyboardEvent): void => {
+    if (this.focusOwner.handleKey(event)) return;
     if (event.repeat || event.isComposing || event.getModifierState("AltGraph")) return;
     const metaAlt = event.metaKey && event.altKey && !event.ctrlKey;
     const control = event.ctrlKey && !event.metaKey && (!event.altKey || !isApplePlatform());
@@ -84,7 +92,7 @@ class AgentsInTheCloudShortcutsController extends Controller<HTMLElement> {
     }
 
     this.hideShortcutOverlay();
-    const command = this.currentCommands().find((candidate) =>
+    const command = this.currentCommands().find((candidate) => !candidate.id.startsWith("desktop-pane.") &&
       commandBindings(candidate).some((binding) => this.matchesBinding(event, binding)));
     if (!command) return;
     event.preventDefault();
@@ -93,6 +101,7 @@ class AgentsInTheCloudShortcutsController extends Controller<HTMLElement> {
   };
 
   private readonly keyup = (event: KeyboardEvent): void => {
+    if (this.focusOwner.handleKey(event)) return;
     if ((!event.metaKey || !event.altKey) && !this.shortcutOverlayPointerInside) this.hideShortcutOverlay();
   };
 
@@ -101,6 +110,9 @@ class AgentsInTheCloudShortcutsController extends Controller<HTMLElement> {
   };
 
   private registerBuiltinCommands(): void {
+    for (const { binding, label, intent } of desktopHotkeys) clientHooks.registerCommand({
+      id: `desktop-pane.${binding}`, scope: "global", binding, label, run: () => this.focusOwner.run(intent),
+    });
     clientHooks.registerCommand({
       id: "workspace.open-previous",
       label: "Open previous thread",
@@ -123,26 +135,25 @@ class AgentsInTheCloudShortcutsController extends Controller<HTMLElement> {
       id: "work-view.open-previous",
       label: "Open previous Work view",
       scope: "workspace",
-      run: () => this.openAdjacentWorkView(-1),
+      run: () => this.focusOwner.cycle("work", -1),
     });
     clientHooks.registerCommand({
       id: "work-view.open-next",
       label: "Open next Work view",
       scope: "workspace",
-      run: () => this.openAdjacentWorkView(1),
+      run: () => this.focusOwner.cycle("work", 1),
     });
     clientHooks.registerCommand({
       id: "agent.open-previous",
       label: "Open previous Agent",
       scope: "workspace",
-      run: () => this.openAdjacentAgent(-1),
+      run: () => this.focusOwner.cycle("agent", -1),
     });
     clientHooks.registerCommand({
       id: "agent.open-next",
       label: "Open next Agent",
       scope: "workspace",
-      binding: "Control+Tab",
-      run: () => this.openAdjacentAgent(1),
+      run: () => this.focusOwner.cycle("agent", 1),
     });
     clientHooks.registerCommand({
       id: "agents-in-the-cloud.open-palette",
@@ -184,6 +195,7 @@ class AgentsInTheCloudShortcutsController extends Controller<HTMLElement> {
     const commands = new Map<string, WorkspaceClientCommand>(
       clientHooks.registeredCommands().map((command) => [command.id, command] as const),
     );
+    if (!this.focusOwner.desktop) commands.set("agent.open-next", { ...commands.get("agent.open-next")!, binding: "Control+Tab" });
     for (const command of this.visibleWorkspaceDeleteCommands()) commands.set(command.id, command);
     for (const command of this.workspaceCommands()) {
       if (!commands.has(command.id)) {
@@ -204,7 +216,7 @@ class AgentsInTheCloudShortcutsController extends Controller<HTMLElement> {
       }
       commands.set(command.id, command);
     }
-    return [...commands.values()];
+    return [...commands.values()].filter(command => this.focusOwner.desktop || !command.id.startsWith("desktop-pane."));
   }
 
   async runCommand(event: Event): Promise<void> {
@@ -269,14 +281,6 @@ class AgentsInTheCloudShortcutsController extends Controller<HTMLElement> {
     return [];
   }
 
-  private openAdjacentAgent(direction: -1 | 1): void {
-    const presentation = this.visibleWorkspacePresentation();
-    if (!presentation) return;
-    const selectors = [...presentation.querySelectorAll<HTMLButtonElement>("[data-agent-id]")];
-    const activeIndex = selectors.findIndex((selector) => selector.getAttribute("aria-selected") === "true");
-    if (activeIndex < 0 || selectors.length < 2) return;
-    selectors[(activeIndex + direction + selectors.length) % selectors.length]!.click();
-  }
 
   private focusSelectedAgent(): void {
     const presentation = this.visibleWorkspacePresentation();
@@ -294,18 +298,6 @@ class AgentsInTheCloudShortcutsController extends Controller<HTMLElement> {
     controller.focusSelectedAgent();
   }
 
-  private openAdjacentWorkView(direction: -1 | 1): void {
-    const presentation = this.visibleWorkspacePresentation();
-    if (!presentation) return;
-    if (!presentation.classList.contains("is-work-pane-open")) {
-      presentation.querySelector<HTMLButtonElement>("[data-show-work-pane]")?.click();
-    }
-
-    const selectors = [...presentation.querySelectorAll<HTMLButtonElement>("[data-work-view-key]")];
-    const activeIndex = selectors.findIndex((selector) => selector.getAttribute("aria-selected") === "true");
-    if (activeIndex < 0 || selectors.length < 2) return;
-    selectors[(activeIndex + direction + selectors.length) % selectors.length]!.click();
-  }
 
   private scheduleShortcutOverlay(): void {
     if (this.shortcutOverlay || this.shortcutOverlayTimer) return;

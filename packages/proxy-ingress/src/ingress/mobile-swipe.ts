@@ -8,7 +8,7 @@ export async function mobileSwipeScriptResponse(): Promise<Response> {
   script ??= (async () => {
     const build = await Bun.build({
       entrypoints: [new URL("../client/mobile-swipe.ts", import.meta.url).pathname],
-      target: "browser", format: "esm", minify: true,
+      target: "browser", format: "iife", minify: true,
     });
     if (!build.success) throw new AggregateError(build.logs, "Could not build mobile swipe bridge");
     return build.outputs[0]!.text();
@@ -38,7 +38,7 @@ export function allowMobileSwipeScript(policy: string, nonce: string, scriptUrl:
   }).join(", ");
 }
 
-export function injectMobileSwipeBridge(response: Response, publicOrigin: string): Response {
+export function injectWorkspaceFrameBridge(response: Response, publicOrigin: string): Response {
   if (!response.ok || !response.body || [204, 205, 206].includes(response.status) || response.headers.has(bridgeHeader)
     || !/^text\/html(?:;|$)/i.test(response.headers.get("content-type") ?? "")) return response;
   const nonce = randomBytes(18).toString("base64");
@@ -50,15 +50,21 @@ export function injectMobileSwipeBridge(response: Response, publicOrigin: string
     const policy = headers.get(name);
     if (policy) headers.set(name, allowMobileSwipeScript(policy, nonce, scriptUrl));
   }
+  const tag = `<script nonce="${nonce}" src="${scriptUrl}"></script>`;
+  let injected = false;
   const rewritten = new HTMLRewriter()
-    .on("head", { element(head) {
-      head.prepend(`<script type="module" nonce="${nonce}" src="${scriptUrl}"></script>`, { html: true });
+    .on("*", { element(element) {
+      if (injected || element.tagName === "html") return;
+      injected = true;
+      if (element.tagName === "head") element.prepend(tag, { html: true });
+      else element.before(tag, { html: true });
     } })
     .on("meta[http-equiv]", { element(meta) {
       if (meta.getAttribute("http-equiv")?.toLowerCase() !== "content-security-policy") return;
       const policy = meta.getAttribute("content");
       if (policy) meta.setAttribute("content", allowMobileSwipeScript(policy, nonce, scriptUrl));
     } })
+    .onDocument({ end(end) { if (!injected) end.append(tag, { html: true }); } })
     .transform(new Response(response.body, { status: response.status, statusText: response.statusText, headers }));
   return rewritten;
 }

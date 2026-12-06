@@ -314,6 +314,7 @@ export interface WorkspaceServerModuleContext {
   registerSocketHandler(handler: WorkspaceServerSocketHandler): void;
   publishWorkspacePort(workspaceId: string, port: number, protocol?: "http" | "https", hostname?: string): Promise<string>;
   publishWorkspaceFiles(workspaceId: string): Promise<string>;
+  publishWorkspaceApp(workspaceId: string, appKey: string): Promise<string>;
   registerWorkspaceAppResolver(resolver: WorkspaceServerAppResolver): void;
   registerProvisioningHook(hook: WorkspaceServerProvisioningHook): void;
   onWorkspaceRemoved(handler: (workspaceId: string) => void | Promise<void>): void;

@@ -8,6 +8,16 @@ import { vscodeOpenFileScript } from "../src/server/startup.ts";
 
 const app = { appKey: "vscode", workspaceId: "navigation" };
 
+test("workbench CSP authorizes the frame bridge without displacing workbench scripts", async () => {
+  const policy = "script-src 'nonce-workbench' 'strict-dynamic'";
+  const upstream = `<html><head><meta http-equiv="Content-Security-Policy" content="${policy}"><meta id="vscode-workbench-web-configuration" data-settings="{&quot;remoteAuthority&quot;:&quot;localhost&quot;}"><script nonce="workbench" src="/workbench.js"></script></head></html>`;
+  const response = await patchVSCodeWorkspaceAppResponse(app, new Response(upstream, { headers: { "content-type": "text/html", "content-security-policy": policy } }), new Request("https://workspace.example/"));
+  const html = await response.text();
+  const nonce = html.match(/<head><script nonce="([^"]+)" src="https:\/\/workspace.example\/\.agents-in-the-cloud\/mobile-swipe.js"/)![1];
+  expect(response.headers.get("content-security-policy")).toBe(`${policy} 'nonce-${nonce}'`);
+  expect(html).toContain(`content="${policy} 'nonce-${nonce}'"`);
+  expect(html).toContain('<script nonce="workbench" src="/workbench.js">');
+});
 async function navigationResponse(path: string, gotoLine = false): Promise<Response> {
   const url = new URL("https://workspace.example:41000/");
   url.searchParams.set("agentsInTheCloudOpenFile", path);

@@ -4,7 +4,7 @@ import { Value } from "typebox/value";
 import type { WorkspaceHttpAppBackend } from "@agents-in-the-cloud/shared";
 import { isJsonObject } from "@agents-in-the-cloud/core";
 import { workspacePortBackend, workspaceVSCodePort } from "@agents-in-the-cloud/workspace";
-import { publicWorkspaceAppOrigin, type WorkspaceAppHost } from "@agents-in-the-cloud/proxy-ingress/server";
+import { injectWorkspaceFrameBridge, publicWorkspaceAppOrigin, type WorkspaceAppHost } from "@agents-in-the-cloud/proxy-ingress/server";
 import { ensureWorkspaceVSCodeServer } from "./workspace-vscode.ts";
 
 const gallerySchema = Type.Object({ resourceUrlTemplate: Type.Optional(Type.String()) });
@@ -212,7 +212,7 @@ export async function patchVSCodeWorkspaceAppResponse(app: WorkspaceAppHost, res
   const headers = new Headers(response.headers);
   headers.delete("content-length");
   headers.delete("content-encoding");
-  return new Response(themed, { status: response.status, statusText: response.statusText, headers });
+  return injectWorkspaceFrameBridge(new Response(themed, { status: response.status, statusText: response.statusText, headers }), publicWorkspaceAppOrigin(request));
 }
 
 export async function resolveVSCodeWorkspaceAppBackend(app: WorkspaceAppHost, requestUrl: URL): Promise<WorkspaceHttpAppBackend> {
