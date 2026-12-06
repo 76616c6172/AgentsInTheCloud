@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { createHubTools } from "@agents-in-the-cloud/nox-hub/server";
 import { assignWorkspaceToProject, createProject } from "@agents-in-the-cloud/nox-projects/server";
 import { BACKGROUND_CONTEXT, dummyToolApi } from "../../../packages/nox-hub/test/support/tool-call.ts";
+import type { WorkspaceDeletionState } from "../src/server/workspace-registry.ts";
 import { createTestApp, deferred, postJson, temporaryAgentsInTheCloudDataDir } from "./support/test-web-app.ts";
 
 const dataDir = temporaryAgentsInTheCloudDataDir();
@@ -80,43 +81,62 @@ test.each(["cancel", "fingerprint", "force", "inspection failure"])("parked dele
   if (decision === "cancel" || decision === "inspection failure") {
     expect(await (await app.fetch(postJson("/workspaces/worker/delete/cancel", {}))).json()).toEqual({ cancelled: true });
     expect(registry.get("worker")).toMatchObject({ parked: true, phase: { kind: "runningPhase" } });
+    expect(started).toBe(false);
+    expect(stop).toHaveBeenCalledTimes(2);
     expect(destroy).not.toHaveBeenCalled();
   } else {
     expect((await remove("worker", decision === "force" ? { force: true } : { fingerprint: result.fingerprint })).status).toBe("scheduled");
     while (registry.get("worker")) await Bun.sleep(1);
     expect(destroy).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledTimes(start.mock.calls.length);
   }
   expect(start).toHaveBeenCalledTimes(decision === "fingerprint" ? 2 : 1);
-  expect(stop).toHaveBeenCalledTimes(start.mock.calls.length);
   expect(persistParked).not.toHaveBeenCalled();
 });
 
-test.each(["once", "persistently"])("cancelling a parked deletion when the inspection container fails to stop %s", async failure => {
+test.each(["retry", "persistent failure", "unpark", "restart"])("cancel after review fails to stop a parked container: %s", async scenario => {
   let running = false;
   let stopAttempts = 0;
-  const { app, registry } = createTestApp({ reviewRuntime: {
-    start: async () => { running = true; },
-    stop: async () => {
-      if (++stopAttempts === 1 || failure === "persistently") throw new Error("Container stop failed");
-      running = false;
+  let persisted: Record<string, WorkspaceDeletionState> = {};
+  const options = {
+    deletionStore: {
+      load: async () => structuredClone(persisted),
+      save: async (values: typeof persisted) => { persisted = structuredClone(values); },
     },
-  } });
-  await registry.seed([{ id: "worker", title: null, parked: true }]);
+    reviewRuntime: {
+      start: async () => { running = true; },
+      stop: async () => {
+        if (++stopAttempts === 1 || scenario === "persistent failure") throw new Error("Container stop failed");
+        running = false;
+      },
+    },
+  };
+  const workspaces = [{ id: "worker", title: null, parked: true }];
+  let { app, registry } = createTestApp(options);
+  await registry.seed(workspaces);
   expect(await deleteTool()("worker")).toMatchObject({ status: "failed", error: expect.stringContaining("Container stop failed") });
   expect(running).toBe(true);
   const failed = registry.get("worker")?.phase.deletion;
   expect(failed).toMatchObject({ status: "failed", operation: "checking" });
 
+  if (scenario === "restart") {
+    ({ app, registry } = createTestApp(options));
+    await registry.seed(workspaces);
+    expect(registry.get("worker")?.phase.deletion).toEqual(failed);
+  }
+  if (scenario === "unpark") registry.setParked("worker", false);
+
   const response = await app.fetch(postJson("/workspaces/worker/delete/cancel", {}));
-  if (failure === "persistently") {
+  if (scenario === "persistent failure") {
     expect(response.status).toBe(500);
     expect(await response.json()).toMatchObject({ error: { message: "Container stop failed" } });
     expect(registry.get("worker")).toMatchObject({ parked: true, phase: { deletion: failed } });
     expect(running).toBe(true);
   } else {
     expect(await response.json()).toEqual({ cancelled: true });
-    expect(running).toBe(false);
-    expect(registry.get("worker")).toMatchObject({ parked: true, phase: { kind: "runningPhase" } });
+    const parked = scenario !== "unpark";
+    expect(running).toBe(!parked);
+    expect(registry.get("worker")).toMatchObject({ parked, phase: { kind: "runningPhase" } });
   }
 });
 

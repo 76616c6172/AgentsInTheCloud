@@ -128,11 +128,9 @@ export function createWebApp(deps: WebAppDeps): WebApp {
   const deletionReview = deps.deletionReview ?? moduleDeletionReviews[0]!;
   const serializePresentationMutation = createKeyedOperationQueue();
   const reviewRuntime = deps.reviewRuntime ?? { start: ensureWorkspaceStarted, stop: stopWorkspaceContainer };
-  const pendingReviewStops = new Set<string>();
 
   async function stopReviewRuntime(id: string): Promise<void> {
     await withCommandSignal(AbortSignal.timeout(60_000), () => reviewRuntime.stop(id));
-    pendingReviewStops.delete(id);
   }
 
   function withReviewRuntime<T>(id: string, status: "checking" | "blocked", read: () => Promise<T>): Promise<T> {
@@ -140,7 +138,6 @@ export function createWebApp(deps: WebAppDeps): WebApp {
       const entry = requireWorkspace(id);
       if (entry.phase.deletion?.status !== status) throw new AgentsInTheCloudCoreError("workspace_not_ready", "Deletion review is no longer current");
       if (!entry.parked) return read();
-      pendingReviewStops.add(id);
       try {
         await reviewRuntime.start(id);
         return await read();
@@ -307,7 +304,6 @@ export function createWebApp(deps: WebAppDeps): WebApp {
       void persistWorkspaceParked(entry.id, entry.parked).catch((error) => logError(`could not persist parked state for workspace ${entry.id}: ${errorMessage(error)}`));
     },
     removed(id) {
-      pendingReviewStops.delete(id);
       workPresentationIntents.delete(id);
       provisioningLaunchPanels.delete(id);
       provisioning.delete(id);
@@ -995,7 +991,9 @@ export function createWebApp(deps: WebAppDeps): WebApp {
 
   async function cancelWorkspaceDeletionEndpoint(id: string, request: Request): Promise<Response> {
     const cancelled = await serializePresentationMutation(id, async () => {
-      if (pendingReviewStops.has(id) && deletion.canRequest(id)) await stopReviewRuntime(id);
+      const entry = requireWorkspace(id);
+      const status = entry.phase.deletion?.status;
+      if (entry.parked && (status === "failed" || status === "blocked")) await stopReviewRuntime(id);
       return deletion.cancel(id);
     });
     if (!cancelled) return turboStreamResponse("", { status: 409 });
