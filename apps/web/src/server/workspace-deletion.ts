@@ -1,6 +1,17 @@
 import { AgentsInTheCloudCoreError, withCommandSignal, type JsonValue } from "@agents-in-the-cloud/core";
-import { errorMessage, type DeleteCurrentWorkspaceResult, type WorkspaceDeletionAssessment } from "@agents-in-the-cloud/shared";
+import { errorMessage, type WorkspaceDeletionAssessment } from "@agents-in-the-cloud/shared";
 import type { WorkspaceDeletionState, WorkspaceRegistry } from "./workspace-registry.ts";
+
+export class WorkspaceDeletionConflict extends AgentsInTheCloudCoreError {
+  constructor(readonly reason: "already_deleting" | "stale_fingerprint", message: string) {
+    super("workspace_not_ready", message);
+  }
+}
+
+type DeletionResult =
+  | { deleted: true; blocked: false }
+  | { deleted: false; blocked: true; fingerprint: string; details: JsonValue }
+  | { deleted: false; blocked: false; error: string };
 
 export function createWorkspaceDeletion(options: {
   registry: WorkspaceRegistry;
@@ -45,12 +56,12 @@ export function createWorkspaceDeletion(options: {
     }
   }
 
-  function schedule(id: string, forced: boolean): DeleteCurrentWorkspaceResult {
+  function schedule(id: string, forced: boolean): DeletionResult {
     void destroy(id, forced);
     return { deleted: true, blocked: false };
   }
 
-  async function check(id: string, confirmedFingerprint?: string): Promise<DeleteCurrentWorkspaceResult> {
+  async function check(id: string, confirmedFingerprint?: string): Promise<DeletionResult> {
     await setState(id, { status: "checking" });
     try {
       await options.cancelPreparation(id);
@@ -59,24 +70,24 @@ export function createWorkspaceDeletion(options: {
         if (assessment.fingerprint === confirmedFingerprint) return schedule(id, true);
         evidence.set(id, assessment.details);
         await setState(id, { status: "blocked", fingerprint: assessment.fingerprint });
-        return { deleted: false, blocked: true, details: assessment.details };
+        return { deleted: false, blocked: true, fingerprint: assessment.fingerprint, details: assessment.details };
       }
     } catch (error) {
       const message = errorMessage(error);
       await setState(id, { status: "failed", operation: "checking", error: message });
-      return { deleted: false, blocked: false };
+      return { deleted: false, blocked: false, error: message };
     }
     return schedule(id, false);
   }
 
-  async function request(id: string, input: { force?: boolean; fingerprint?: string } = {}): Promise<DeleteCurrentWorkspaceResult> {
+  async function request(id: string, input: { force?: boolean; fingerprint?: string } = {}): Promise<DeletionResult> {
     const entry = requireWorkspace(id);
+    if (!canRequest(id)) throw new WorkspaceDeletionConflict("already_deleting", `workspace ${id} is not ready for deletion`);
     if (input.fingerprint !== undefined) {
-      if (entry.phase.deletion?.status !== "blocked" || entry.phase.deletion.fingerprint !== input.fingerprint) throw new AgentsInTheCloudCoreError("workspace_not_ready", "The deletion assessment is no longer current");
+      if (entry.phase.deletion?.status !== "blocked" || entry.phase.deletion.fingerprint !== input.fingerprint) throw new WorkspaceDeletionConflict("stale_fingerprint", "The deletion assessment is no longer current");
       return check(id, input.fingerprint);
     }
-    if (!canRequest(id)) throw new AgentsInTheCloudCoreError("workspace_not_ready", `workspace ${id} is not ready for deletion`);
-    if (entry.phase.deletion?.status === "blocked" && !input.force) return { deleted: false, blocked: true, details: evidence.get(id) };
+    if (entry.phase.deletion?.status === "blocked" && !input.force) return { deleted: false, blocked: true, fingerprint: entry.phase.deletion.fingerprint, details: evidence.get(id)! };
     const retryForced = entry.phase.deletion?.status === "failed" && entry.phase.deletion.operation === "deleting" ? entry.phase.deletion.forced : undefined;
     if (input.force || (entry.phase.kind === "provisioningPhase" && entry.phase.status === "failed") || retryForced !== undefined) return schedule(id, input.force === true || retryForced === true);
     return check(id);

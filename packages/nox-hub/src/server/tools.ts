@@ -32,6 +32,7 @@ Core principles:
 - Write clear, self-contained prompts for spawned workspaces: state the goal, relevant context, constraints, and what verification or summary you expect back.
 - Use \`wait_for_workspaces\` when the user wants you to monitor dispatched work and report back once tasks settle.
 - Use \`read_workspace\` with a focused \`question\` (or default \`mode: "summary"\`) rather than pulling full raw logs unless exact output is needed.
+- Use \`park_workspace\` to pause threads you may resume later. Use \`delete_workspace\` to clean up finished disposable threads. Review any deletion warnings before confirming.
 - Always include clickable Markdown links to workspaces using their URL path (for example \`[Fix flaky tests](/workspaces/ws-id)\`) so the user can jump straight in.
 - Be concise, direct, and helpful.`;
 
@@ -370,6 +371,22 @@ export function createHubTools(callbacks: HubToolCallbacks = {}): ToolRegistrati
     },
   });
 
+  const deleteWorkspace = defineTool({
+    name: "delete_workspace",
+    description: "Permanently delete a worker thread and its local files. Park it instead if you may need it again.",
+    parameters: Type.Object({
+      workspace_id: Type.String({ minLength: 1, description: "Target workspace ID." }),
+      force: Type.Optional(Type.Boolean({ default: false, description: "Skip checks for uncommitted changes, unpushed commits, and review comments. This discards unsaved work. Use only with explicit confirmation or for a disposable thread." })),
+      fingerprint: Type.Optional(Type.String({ description: "Confirm a blocked deletion after reviewing the warnings for this fingerprint." })),
+    }),
+    replay: "unsafe",
+    async execute(args, api) {
+      await requireWorkspaceInScope(args.workspace_id, api.conversationId);
+      const result = await host().deleteWorkspace(args.workspace_id, { force: args.force ?? false, fingerprint: args.fingerprint });
+      return jsonOutput(JSON.stringify({ workspace_id: args.workspace_id, ...result }, null, 2));
+    },
+  });
+
   return [
     listProjectsTool,
     listTemplates,
@@ -380,5 +397,6 @@ export function createHubTools(callbacks: HubToolCallbacks = {}): ToolRegistrati
     sendWorkspaceMessage,
     waitForWorkspaces,
     parkWorkspace,
+    deleteWorkspace,
   ];
 }
