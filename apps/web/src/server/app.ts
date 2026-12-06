@@ -128,6 +128,11 @@ export function createWebApp(deps: WebAppDeps): WebApp {
   const deletionReview = deps.deletionReview ?? moduleDeletionReviews[0]!;
   const serializePresentationMutation = createKeyedOperationQueue();
   const reviewRuntime = deps.reviewRuntime ?? { start: ensureWorkspaceStarted, stop: stopWorkspaceContainer };
+
+  async function stopReviewRuntime(id: string): Promise<void> {
+    await withCommandSignal(AbortSignal.timeout(60_000), () => reviewRuntime.stop(id));
+  }
+
   function withReviewRuntime<T>(id: string, status: "checking" | "blocked", read: () => Promise<T>): Promise<T> {
     return serializePresentationMutation(id, async () => {
       const entry = requireWorkspace(id);
@@ -137,7 +142,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
         await reviewRuntime.start(id);
         return await read();
       } finally {
-        await withCommandSignal(AbortSignal.timeout(60_000), () => reviewRuntime.stop(id));
+        await stopReviewRuntime(id);
       }
     });
   }
@@ -985,7 +990,12 @@ export function createWebApp(deps: WebAppDeps): WebApp {
   }
 
   async function cancelWorkspaceDeletionEndpoint(id: string, request: Request): Promise<Response> {
-    const cancelled = await serializePresentationMutation(id, async () => deletion.cancel(id));
+    const cancelled = await serializePresentationMutation(id, async () => {
+      const entry = requireWorkspace(id);
+      const status = entry.phase.deletion?.status;
+      if (entry.parked && (status === "failed" || status === "blocked")) await stopReviewRuntime(id);
+      return deletion.cancel(id);
+    });
     if (!cancelled) return turboStreamResponse("", { status: 409 });
     return requestAcceptsJson(request) ? jsonResponse({ cancelled: true }) : turboStreamResponse("");
   }

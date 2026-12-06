@@ -7,7 +7,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { workspaceModules } from "../../src/server/workspace-modules.generated.ts";
 import { createWebApp } from "../../src/server/app.ts";
-import { createWorkspaceRegistry } from "../../src/server/workspace-registry.ts";
+import { createWorkspaceRegistry, type WorkspaceDeletionStore } from "../../src/server/workspace-registry.ts";
 
 export function deferred<T = void>() {
   let resolve!: (value: T) => void;
@@ -24,6 +24,7 @@ interface TestAppOptions {
   provision?: ProvisionWorkspace;
   inspect?: (id: string) => Promise<string[]>;
   destroy?: (id: string) => Promise<void>;
+  deletionStore?: WorkspaceDeletionStore;
   reviewRuntime?: Parameters<typeof createWebApp>[0]["reviewRuntime"];
   persistParked?: (id: string, parked: boolean) => Promise<void>;
   events?: AgentsInTheCloudEventBus;
@@ -65,6 +66,7 @@ const testWorkspaceModules = workspaceModules.map(module => module.id === "revie
 
 export function createTestApp(options: TestAppOptions = {}) {
   const registry = createWorkspaceRegistry({
+    deletionStore: options.deletionStore,
     activityStore: { load: async () => ({}), save: async () => {} },
   });
   const app = createWebApp({
