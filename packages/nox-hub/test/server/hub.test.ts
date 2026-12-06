@@ -332,18 +332,47 @@ describe("HubContainerPool warm-spare lifecycle", () => {
 });
 
 describe("HubRuntime durable thread persistence", () => {
-  test("creates, renames, scopes to project, persists across restart, and deletes threads", async () => {
+  async function runtimeFixture() {
     const dir = await mkdtemp(join(tmpdir(), "nox-hub-test-"));
     cleanup.push(() => rm(dir, { recursive: true, force: true }));
     const { host } = fakeHostBridge();
-    const fakePool = new HubContainerPool(dir, {
-      async createContainer() {},
-      async ensureRunning() {},
-      async isRunning() { return true; },
-      async deleteContainer() {},
-    }, 0);
+    return async () => {
+      const containerPool = new HubContainerPool(dir, {
+        async createContainer() {},
+        async ensureRunning() {},
+        async isRunning() { return true; },
+        async deleteContainer() {},
+      }, 0);
+      const runtime = await HubRuntime.open({ dataDir: dir, getHost: () => host, containerPool, warmSpare: false });
+      cleanup.push(() => runtime.dispose());
+      return runtime;
+    };
+  }
 
-    const runtime1 = await HubRuntime.open({ dataDir: dir, getHost: () => host, containerPool: fakePool, warmSpare: false });
+  test("prunes a deleted worker from every thread once and persists the remaining IDs", async () => {
+    const openRuntime = await runtimeFixture();
+    const runtime = await openRuntime();
+    for (const title of ["First", "Second", "Unrelated"]) {
+      const { threadId } = await runtime.createThread({ title });
+      const { durableId } = await runtime["requireRecord"](threadId);
+      await runtime["recordLaunchedWorkspace"](`keep-${title}`, durableId);
+      if (title !== "Unrelated") await runtime["recordLaunchedWorkspace"]("gone", durableId);
+    }
+    const refresh = mock(() => {});
+    runtime.subscribeStatus(refresh);
+    await runtime.pruneDeletedWorkspace("gone");
+    await runtime.pruneDeletedWorkspace("gone");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await runtime.dispose();
+
+    const restored = await (await openRuntime()).listThreads();
+    expect(restored).toHaveLength(3);
+    for (const thread of restored) expect(thread.launchedWorkspaceIds).toEqual([`keep-${thread.title}`]);
+  });
+
+  test("creates, renames, scopes to project, persists across restart, and deletes threads", async () => {
+    const openRuntime = await runtimeFixture();
+    const runtime1 = await openRuntime();
     const t1 = await runtime1.createThread({ title: "Orbital plan", projectId: "proj-alpha" });
     expect(t1.projectId).toBe("proj-alpha");
     const t2 = await runtime1.createThread();
@@ -352,8 +381,7 @@ describe("HubRuntime durable thread persistence", () => {
     expect((await runtime1.listThreads()).map((t) => t.title).sort()).toEqual(["Orbital plan", "Parallel CI triage"]);
     await runtime1.dispose();
 
-    const runtime2 = await HubRuntime.open({ dataDir: dir, getHost: () => host, containerPool: fakePool, warmSpare: false });
-    cleanup.push(() => runtime2.dispose());
+    const runtime2 = await openRuntime();
     const restored = await runtime2.listThreads();
     expect(restored.map((t) => t.title).sort()).toEqual(["Orbital plan", "Parallel CI triage"]);
     expect(restored.find((t) => t.threadId === t1.threadId)?.projectId).toBe("proj-alpha");
