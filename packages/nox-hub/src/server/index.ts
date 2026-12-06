@@ -1,9 +1,10 @@
+import { existsSync } from "node:fs";
 import { registerAgentToolPresentations } from "@agents-in-the-cloud/agent/server";
 import type { WorkspaceModule } from "@agents-in-the-cloud/shared";
 import { configureHubHost, maybeHubHost, type HubHostBridge } from "./bridge.ts";
 import { hubComposerControlRegions, hubHostId, noxHubIconHtml } from "./render.ts";
 import { createHubRouteHandler } from "./routes.ts";
-import { HubRuntime, hubWorkspaceSyntheticId, type HubThreadSummary } from "./runtime.ts";
+import { hubJournalDirectory, HubRuntime, hubWorkspaceSyntheticId, type HubThreadSummary } from "./runtime.ts";
 import { hubToolPresentations } from "./tool-presentation.ts";
 
 export { configureHubHost, type HubHostBridge, type HubProjectSummary, type HubTemplateSummary, type HubWorkspaceState, type HubWorkspaceSummary, type HubWorkspaceDeleteResult, type HubCreateWorkspaceOptions, type HubCreatedWorkspace, type HubWaitOptions, type HubWaitResult } from "./bridge.ts";
@@ -88,6 +89,10 @@ export const agentsInTheCloudServerModule: WorkspaceModule = {
   },
   initialize(context) {
     registerAgentToolPresentations(hubToolPresentations);
+    context.onWorkspaceRemoved(async workspaceId => {
+      if (!runtimePromise && !existsSync(hubJournalDirectory())) return;
+      await (await getHubRuntime()).pruneDeletedWorkspace(workspaceId);
+    });
     context.events.on("agents_in_the_cloud_host_stopping", async () => {
       unwatchRuntimeStatus?.();
       unwatchRuntimeStatus = undefined;

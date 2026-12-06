@@ -226,6 +226,10 @@ export interface HubRuntimeOptions {
   renderThreadControls?: (threadId: string, busy: boolean) => LiveRegion[];
 }
 
+export function hubJournalDirectory(dataDir = getAgentsInTheCloudRuntimeContext().agentsInTheCloudDataDir): string {
+  return join(dataDir, "hub", "journal");
+}
+
 export class HubRuntime {
   private readonly busyThreads = new Set<string>();
   private readonly attentionThreads = new Set<string>();
@@ -247,7 +251,7 @@ export class HubRuntime {
 
   static async open(options: HubRuntimeOptions = {}): Promise<HubRuntime> {
     const dataDir = options.dataDir ?? getAgentsInTheCloudRuntimeContext().agentsInTheCloudDataDir;
-    const directory = join(dataDir, "hub", "journal");
+    const directory = hubJournalDirectory(dataDir);
     await mkdir(directory, { recursive: true });
     const release = await lock(directory, {
       stale: 10_000,
@@ -363,6 +367,21 @@ export class HubRuntime {
       }
     }, BACKGROUND_CONTEXT);
     this.emitStatus();
+  }
+
+  async pruneDeletedWorkspace(workspaceId: string): Promise<void> {
+    const changed = await this.harness.commit(async (tx) => {
+      const catalog = await tx.doc(HubThreads);
+      let pruned = false;
+      for (const thread of catalog.threads) {
+        if (!thread.launchedWorkspaceIds.includes(workspaceId)) continue;
+        thread.launchedWorkspaceIds = thread.launchedWorkspaceIds.filter(id => id !== workspaceId);
+        thread.updatedAt = Date.now();
+        pruned = true;
+      }
+      return pruned;
+    }, BACKGROUND_CONTEXT);
+    if (changed) this.emitStatus();
   }
 
   async listThreads(): Promise<HubThreadSummary[]> {
