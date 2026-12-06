@@ -199,6 +199,7 @@ class WorkspaceNavigationController extends Controller<HTMLElement> {
   private revealTimer?: ReturnType<typeof setTimeout>;
   private pinnedWorkspace?: { id: string; index: number };
   private workspacePanePinned = false;
+  private keyboardReveal = false;
 
   connect(): void {
     this.scrollTarget.addEventListener("scroll", this.scrolled, { passive: true });
@@ -241,6 +242,18 @@ class WorkspaceNavigationController extends Controller<HTMLElement> {
     this.setWorkspacePaneCollapsed(false);
   }
 
+  revealWorkspacePaneForKeyboard(): void {
+    clearTimeout(this.revealTimer);
+    this.keyboardReveal = !this.workspacePanePinned;
+    this.setWorkspacePaneCollapsed(false);
+  }
+
+  dismissKeyboardSidebar(): boolean {
+    if (!this.keyboardReveal) return false;
+    this.keyboardReveal = false;
+    if (!this.workspacePanePinned) this.setWorkspacePaneCollapsed(true);
+    return !this.workspacePanePinned;
+  }
   toggleWorkspacePane(): void {
     clearTimeout(this.revealTimer);
     if (window.matchMedia(phoneLayoutMediaQuery).matches) {
@@ -262,6 +275,7 @@ class WorkspaceNavigationController extends Controller<HTMLElement> {
   }
 
   leaveWorkspacePane(event: PointerEvent | FocusEvent): void {
+    if (this.keyboardReveal) return;
     clearTimeout(this.revealTimer);
     if (this.workspacePanePinned || window.matchMedia(phoneLayoutMediaQuery).matches) return;
     if (this.element.querySelector("[data-nox-renaming]")) return;

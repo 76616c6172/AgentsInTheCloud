@@ -6,6 +6,8 @@ interface WorkspaceNavigationControllerSurface {
   showWorkspacePane(): void;
   closeWorkspacePane(): void;
   toggleWorkspacePane(): void;
+  revealWorkspacePaneForKeyboard(): void;
+  dismissKeyboardSidebar(): boolean;
 }
 
 interface WorkspaceSelectionControllerSurface {

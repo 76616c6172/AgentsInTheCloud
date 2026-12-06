@@ -193,7 +193,10 @@ export function createFileEditorController(Controller: WorkspaceClientController
           onAttach: (editor) => {
             const first = !this.editor;
             this.editor = editor;
-            if (first) requestAnimationFrame(() => this.jumpTo(this.lineValue, this.columnValue));
+            if (first) requestAnimationFrame(() => {
+              this.jumpTo(this.lineValue, this.columnValue);
+              this.element.dispatchEvent(new Event("file-editor:attached", { bubbles: true }));
+            });
           },
           onFocus: () => { this.showSource(); },
         }, key),

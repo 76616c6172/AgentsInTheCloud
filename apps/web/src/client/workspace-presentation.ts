@@ -150,11 +150,7 @@ export function createWorkspacePresentationController(
       // SAFETY: The server-rendered DOM and connected controller contract establish this element shape.
       const id = (event.currentTarget as HTMLElement).dataset.agentId;
       if (!id) return;
-      this.state.activeAgentId = id;
-      this.workPaneFocused = false;
-      this.workAlone = false;
-      this.state.phoneDestination = "agents";
-      this.persistAndApply();
+      this.selectAgentById(id);
     }
 
     selectAgentById(agentId: string): void {
@@ -238,7 +234,11 @@ export function createWorkspacePresentationController(
       const button = event.currentTarget as HTMLElement;
       const key = button.dataset.workViewKey;
       if (!key) return;
-      this.activateWorkView(key, button.dataset.workViewKind === "contextual");
+      this.selectWorkViewByKey(key);
+    }
+
+    selectWorkViewByKey(key: string): void {
+      this.activateWorkView(key, this.workViewPane(key)?.dataset.workViewKind === "contextual");
     }
 
     selectMoreWorkView(event: Event): void {
