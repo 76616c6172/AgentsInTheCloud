@@ -91,6 +91,35 @@ test.each(["cancel", "fingerprint", "force", "inspection failure"])("parked dele
   expect(persistParked).not.toHaveBeenCalled();
 });
 
+test.each(["once", "persistently"])("cancelling a parked deletion when the inspection container fails to stop %s", async failure => {
+  let running = false;
+  let stopAttempts = 0;
+  const { app, registry } = createTestApp({ reviewRuntime: {
+    start: async () => { running = true; },
+    stop: async () => {
+      if (++stopAttempts === 1 || failure === "persistently") throw new Error("Container stop failed");
+      running = false;
+    },
+  } });
+  await registry.seed([{ id: "worker", title: null, parked: true }]);
+  expect(await deleteTool()("worker")).toMatchObject({ status: "failed", error: expect.stringContaining("Container stop failed") });
+  expect(running).toBe(true);
+  const failed = registry.get("worker")?.phase.deletion;
+  expect(failed).toMatchObject({ status: "failed", operation: "checking" });
+
+  const response = await app.fetch(postJson("/workspaces/worker/delete/cancel", {}));
+  if (failure === "persistently") {
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({ error: { message: "Container stop failed" } });
+    expect(registry.get("worker")).toMatchObject({ parked: true, phase: { deletion: failed } });
+    expect(running).toBe(true);
+  } else {
+    expect(await response.json()).toEqual({ cancelled: true });
+    expect(running).toBe(false);
+    expect(registry.get("worker")).toMatchObject({ parked: true, phase: { kind: "runningPhase" } });
+  }
+});
+
 test.each(["fingerprint", "force"])("blocked deletion returns evidence and accepts a %s retry", async confirmation => {
   const risks = ["uncommitted file", "uncopied review comment"];
   const inspect = mock(async () => risks);
