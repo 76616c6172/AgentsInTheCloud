@@ -1,6 +1,9 @@
 import { extensionOf, imageMimeByExtension } from "@agents-in-the-cloud/shared/file-metadata";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import { attachmentSizeMessage, MAX_ATTACHMENT_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
 import { join } from "node:path";
 import { getAgentsInTheCloudRuntimeContext, isNotFoundError, shellQuote } from "@agents-in-the-cloud/core";
 import { execWorkspaceShell } from "@agents-in-the-cloud/workspace";
@@ -43,17 +46,46 @@ export function validAttachmentId(attachmentId: string): boolean {
 
 export function sanitizeFilename(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? "file";
+  if (base === "." || base === "..") return "file";
   return base.replace(/[^a-zA-Z0-9._ ()-]/g, "_").slice(0, 120) || "file";
 }
 
-export async function stageAttachment(draftId: string, file: File): Promise<StagedAttachment> {
+export class AttachmentTooLarge extends Error {
+  constructor() { super(attachmentSizeMessage); }
+}
+
+interface UploadFile {
+  readonly name: string;
+  readonly size?: number;
+  stream(): ReadableStream<Uint8Array>;
+}
+
+export async function stageAttachment(draftId: string, file: UploadFile, maxBytes = MAX_ATTACHMENT_BYTES): Promise<StagedAttachment> {
   if (!validDraftId(draftId)) throw new Error(`invalid attachment draft id: ${draftId}`);
-  const attachmentId = crypto.randomUUID();
-  const name = sanitizeFilename(file.name || "file");
-  const dir = join(attachmentDraftDir(draftId), attachmentId);
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, name), Buffer.from(await file.arrayBuffer()));
-  return { id: attachmentId, name, path: join(dir, name), size: file.size, isImage: Boolean(imageMimeByExtension[extensionOf(name)]) };
+  if (file.size !== undefined && file.size > maxBytes) throw new AttachmentTooLarge();
+  const id = crypto.randomUUID();
+  const dir = join(attachmentDraftDir(draftId), id);
+  const partial = join(attachmentDraftsDir(), `${id}.upload`);
+  const body = join(partial, "body");
+  let size = 0;
+  await mkdir(attachmentDraftDir(draftId), { recursive: true });
+  await mkdir(partial);
+  try {
+    await pipeline(async function* () {
+      for await (const chunk of file.stream()) {
+        size += chunk.byteLength;
+        if (size > maxBytes) throw new AttachmentTooLarge();
+        yield chunk;
+      }
+    }, createWriteStream(body));
+    const name = sanitizeFilename(file.name);
+    await rename(body, join(partial, name));
+    await rename(partial, dir);
+    return { id, name, path: join(dir, name), size, isImage: Boolean(imageMimeByExtension[extensionOf(name)]) };
+  } catch (error) {
+    await rm(partial, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 export async function findStagedAttachment(draftId: string, attachmentId: string): Promise<StagedAttachment | undefined> {

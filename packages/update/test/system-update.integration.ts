@@ -4,6 +4,7 @@
  * No browser or UI assertions. Retains fixtures on failure for diagnosis.
  */
 import { createAgentsInTheCloudEventBus } from "@agents-in-the-cloud/core";
+import { requiredSystemVersion } from "@agents-in-the-cloud/shared/system-version";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -59,7 +60,7 @@ function manager(digest: string) {
   return new UpdateManager({
     detectRuntime: async () => ({ currentDigest: `sha256:${"0".repeat(64)}` }),
     fetchMetadata: async () => ({ digest, requiredSystemVersion: 0 }),
-    readSystemVersion: async () => 1,
+    readSystemVersion: async () => requiredSystemVersion,
     prepareUpdate: (reference, progress) => prepareUpdate(`${registry}/agents-in-the-cloud@${reference.split("@")[1]}`, progress),
     readChannel: readStoredUpdateChannel, writeChannel: writeStoredUpdateChannel,
     setInterval: () => {},

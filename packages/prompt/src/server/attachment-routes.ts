@@ -1,5 +1,8 @@
+import { make as multipartParser, type Parser } from "multipasta";
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_REQUEST_BODY_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
 import { extensionOf, imageMimeByExtension } from "@agents-in-the-cloud/shared/file-metadata";
 import {
+  AttachmentTooLarge,
   findStagedAttachment,
   removeAttachmentDraft,
   removeStagedAttachment,
@@ -23,7 +26,7 @@ export const handleAttachmentRequest = async (request: Request, url: URL): Promi
     } });
   }
   if ((params = matchRoute(url, /^\/agent-attachment-drafts\/([^/]+)\/attachments$/)) && request.method === "POST") {
-    return await uploadAttachment(params[0], request, url.searchParams.get("row") ?? undefined);
+    return await uploadAttachment(params[0], request, url);
   }
   if ((params = matchRoute(url, /^\/agent-attachment-drafts\/([^/]+)\/attachments\/([^/]+)\/delete$/)) && request.method === "POST") {
     return await deleteAttachment(params[0], params[1]);
@@ -36,14 +39,57 @@ export const handleAttachmentRequest = async (request: Request, url: URL): Promi
   return undefined;
 };
 
-async function uploadAttachment(draftId: string, request: Request, rowId?: string): Promise<Response> {
+export async function uploadAttachment(draftId: string, request: Request, url: URL, maxBytes = MAX_ATTACHMENT_BYTES): Promise<Response> {
   if (!validDraftId(draftId)) return turboStreamResponse("", { status: 400 });
-  const form = await request.formData();
-  const file = form.get("file");
-  if (!(file instanceof File)) return turboStreamResponse("", { status: 400 });
-  const staged = await stageAttachment(draftId, file);
-  const chip = renderAttachmentChip(staged, draftId);
-  return turboStreamResponse(turboStream("append", rowId || domId("agent_draft_attach", draftId), chip));
+  const name = url.searchParams.get("filename");
+  const multipart = name === null && /^multipart\/form-data\b/i.test(request.headers.get("content-type") ?? "");
+  try {
+    const length = Number(request.headers.get("content-length"));
+    if (length > (multipart ? MAX_ATTACHMENT_REQUEST_BODY_BYTES : maxBytes)) throw new AttachmentTooLarge();
+    if (!multipart && name === null) return new Response("Missing filename", { status: 400 });
+    const file = multipart ? multipartFile(request) : { name: name!, stream: () => request.body ?? new Blob().stream() };
+    const staged = await stageAttachment(draftId, file, maxBytes);
+    const target = url.searchParams.get("row") || domId("agent_draft_attach", draftId);
+    return turboStreamResponse(turboStream("append", target, renderAttachmentChip(staged, draftId)));
+  } catch (error) {
+    if (error instanceof AttachmentTooLarge) return new Response(error.message, { status: 413 });
+    if (error instanceof InvalidMultipart) return new Response(error.message, { status: 400 });
+    throw error;
+  }
+}
+
+class InvalidMultipart extends Error {}
+
+function multipartFile(request: Request) {
+  const body = request.body;
+  if (!body) throw new InvalidMultipart("Missing file");
+  let filename: string | undefined;
+  let parser: Parser;
+  const parts = new TransformStream<Uint8Array, Uint8Array>({
+    start(controller) {
+      parser = multipartParser({
+        headers: Object.fromEntries(request.headers),
+        maxTotalSize: MAX_ATTACHMENT_REQUEST_BODY_BYTES,
+        isFile: () => true,
+        onField() {}, onDone() {},
+        onFile(part) {
+          if (filename !== undefined || part.name !== "file" || part.filename === undefined) return () => {};
+          filename = part.filename;
+          return chunk => { if (chunk) controller.enqueue(chunk); };
+        },
+        onError(error) {
+          if (error._tag === "ReachedLimit") throw new AttachmentTooLarge();
+          throw new InvalidMultipart("Invalid multipart upload");
+        },
+      });
+    },
+    transform(chunk) { parser.write(chunk); },
+    flush() {
+      parser.end();
+      if (filename === undefined) throw new InvalidMultipart("Missing file");
+    },
+  });
+  return { get name() { return filename!; }, stream: () => body.pipeThrough(parts) };
 }
 
 async function deleteAttachment(draftId: string, attachmentId: string): Promise<Response> {

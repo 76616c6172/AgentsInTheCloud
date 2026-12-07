@@ -14,6 +14,7 @@ import {
   StoppedWorkspaceError,
 } from "@agents-in-the-cloud/proxy-ingress/server";
 import { agentsInTheCloudName, type WorkspaceAppBackend, type WorkspaceAppRef, type WorkspaceServerAppResolver, type WorkspaceServerProvisioningHook, type WorkspaceServerSocketHandler, type WorkspaceServerSocketSession } from "@agents-in-the-cloud/shared";
+import { MAX_ATTACHMENT_REQUEST_BODY_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
 import { response, textResponse } from "@agents-in-the-cloud/shared/http";
 import { agentsInTheCloudThemes, readThemeSetting } from "@agents-in-the-cloud/shared/theme";
 import { prepareWorkspaceRuntime, createWorkspace, ensureWorkspaceStarted, deleteWorkspace, ensureHostInotifyLimit, isWorkspaceRunning, listWorkspaces, resolveWorkspace, stopWorkspaceContainer, setWorkspaceParked, workspaceImageOutdated, workspacePortBackend, workspaceSetupProvisioningHook } from "@agents-in-the-cloud/workspace";
@@ -270,6 +271,7 @@ await workspaceIngress.initialize();
 const server = Bun.serve<SocketData>({
   hostname,
   port: requestedPort,
+  maxRequestBodySize: MAX_ATTACHMENT_REQUEST_BODY_BYTES,
   // Keep long-lived upgraded sockets and slow workspace app proxy requests
   // alive well beyond Bun's short default idle timeout.
   idleTimeout: 255,
