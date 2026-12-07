@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
-import { attachmentSizeMessage, canInlineAttachmentImage, MAX_ATTACHMENT_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
+import { attachmentSizeMessage, canInlineAttachmentImage, MAX_ATTACHMENT_BYTES, validDraftId } from "@agents-in-the-cloud/shared/attachment-limits";
 import { dirname, join } from "node:path";
 import { getAgentsInTheCloudRuntimeContext, isNotFoundError, shellQuote, withCommandSignal } from "@agents-in-the-cloud/core";
 import { execWorkspaceShell } from "@agents-in-the-cloud/workspace";
@@ -31,9 +31,7 @@ export function attachmentDraftDir(draftId: string): string {
   return join(attachmentDraftsDir(), draftId);
 }
 
-export function validDraftId(draftId: string): boolean {
-  return /^[a-zA-Z0-9_-]{8,80}$/.test(draftId);
-}
+export { validDraftId };
 
 export function agentAttachmentDraftId(workspaceId: string, agentId: string): string {
   const digest = createHash("sha256").update(JSON.stringify([workspaceId, agentId])).digest("hex");

@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENT_REQUEST_BODY_BYTES } from "../../../packages/shared/src/attachment-limits.ts";
+import { DEFAULT_MAX_REQUEST_BODY_BYTES, isLargeAttachmentUploadRequest, limitRequestBody, MAX_ATTACHMENT_REQUEST_BODY_BYTES } from "../../../packages/shared/src/attachment-limits.ts";
 import { closeWebSocket, forwardToUpstream, maxSocketBufferedBytes } from "../../../packages/proxy-ingress/src/ingress/websocket.ts";
 
 export function localTarget(host: string, appPort: number): number | undefined {
@@ -8,14 +8,18 @@ export function localTarget(host: string, appPort: number): number | undefined {
   const preview = /^p(41\d{3})\.agents-in-the-cloud\.localhost$/.exec(hostname ?? "");
   return preview ? Number(preview[1]) : undefined;
 }
-export function startLocalIngress(appPort: () => number, listenPort = 3080) {
+export function startLocalIngress(appPort: () => number, listenPort = 3080, defaultBodyLimit = DEFAULT_MAX_REQUEST_BODY_BYTES) {
   return Bun.serve<{ upstream: WebSocket }>({
     hostname: "0.0.0.0", port: listenPort, idleTimeout: 0,
     maxRequestBodySize: MAX_ATTACHMENT_REQUEST_BODY_BYTES,
-    async fetch(request, server) {
-      const port = localTarget(request.headers.get("host") ?? "", appPort());
+    async fetch(incoming, server) {
+      const host = incoming.headers.get("host") ?? "";
+      const port = localTarget(host, appPort());
       if (!port) return new Response("Unknown AgentsInTheCloud endpoint", { status: 404 });
-      const url = new URL(request.url);
+      const url = new URL(incoming.url);
+      const attachment = host.split(":")[0] === "agents-in-the-cloud.localhost" && port !== 3001 && isLargeAttachmentUploadRequest(incoming.method, url.pathname);
+      const request = await limitRequestBody(incoming, attachment, defaultBodyLimit);
+      if (request instanceof Response) return request;
       const target = `127.0.0.1:${port}${url.pathname}${url.search}`;
       if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
         const headers = new Headers(request.headers);
@@ -29,7 +33,7 @@ export function startLocalIngress(appPort: () => number, listenPort = 3080) {
             upstream.addEventListener("open", () => { clearTimeout(timer); resolve(); }, { once: true });
             upstream.addEventListener("error", () => { clearTimeout(timer); reject(new Error("AgentsInTheCloud WebSocket is unavailable")); }, { once: true });
           });
-          if (server.upgrade(request, { data: { upstream }, headers: upstream.protocol ? { "sec-websocket-protocol": upstream.protocol } : undefined })) return;
+          if (server.upgrade(incoming, { data: { upstream }, headers: upstream.protocol ? { "sec-websocket-protocol": upstream.protocol } : undefined })) return;
           upstream.close();
         } catch (error) { return new Response(String(error), { status: 502 }); }
         return new Response("WebSocket upgrade failed", { status: 400 });
@@ -39,7 +43,7 @@ export function startLocalIngress(appPort: () => number, listenPort = 3080) {
       headers.delete("transfer-encoding");
       headers.set("accept-encoding", "identity");
       try {
-        const response = await fetch(`http://${target}`, { method: request.method, headers, body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body, signal: request.signal, timeout: false, redirect: "manual" });
+        const response = await fetch(`http://${target}`, { method: request.method, headers, body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body, signal: request.signal, ...(attachment && { timeout: false }), redirect: "manual" });
         return response;
       } catch (error) { return new Response(`AgentsInTheCloud endpoint is unavailable: ${String(error)}`, { status: 502 }); }
     },

@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test";
-import { request } from "node:http";
-import { MAX_ATTACHMENT_REQUEST_BODY_BYTES } from "../../../packages/shared/src/attachment-limits.ts";
+import { expect, spyOn, test } from "bun:test";
+import { DEFAULT_MAX_REQUEST_BODY_BYTES, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_REQUEST_BODY_BYTES } from "../../../packages/shared/src/attachment-limits.ts";
+import { postUpload, uploadBytes } from "../../../packages/shared/test-support/http-upload.ts";
 import { localTarget, startLocalIngress } from "./local-ingress.ts";
 
 test("local host routing exposes only app, diagnostics, and preview listener range", () => {
@@ -11,20 +11,37 @@ test("local host routing exposes only app, diagnostics, and preview listener ran
   for (const host of ["localhost", "p2375.agents-in-the-cloud.localhost", "p42000.agents-in-the-cloud.localhost", "p41001.agents-in-the-cloud.localhost.evil.com", "evil.com"]) expect(localTarget(host, 3000)).toBeUndefined();
 });
 
-test("the ingress body cap admits a 10 GiB multipart request but rejects anything larger", async () => {
-  const proxy = startLocalIngress(() => 0, 0);
-  const probe = (length: number) => new Promise<number | undefined>((resolve, reject) => {
-    const req = request(proxy.url, { method: "POST", headers: { host: "unknown", "content-length": length } }, response => {
-      resolve(response.statusCode);
-      req.destroy();
-    });
-    req.on("error", reject);
-    req.flushHeaders();
+test("only the app's attachment POST gets the large body and upstream timeout allowances", async () => {
+  let forwarded = 0;
+  const backend = Bun.serve({ hostname: "127.0.0.1", port: 0, maxRequestBodySize: MAX_ATTACHMENT_REQUEST_BODY_BYTES,
+    async fetch(request) {
+      forwarded++;
+      let size = 0;
+      for await (const chunk of request.body!) size += chunk.byteLength;
+      return new Response(String(size));
+    },
   });
+  const proxy = startLocalIngress(() => backend.port!, 0, 32);
+  const host = "agents-in-the-cloud.localhost";
+  const attachment = new URL("/agent-attachment-drafts/test-draft/attachments", proxy.url);
+  const upstream = spyOn(globalThis, "fetch");
   try {
-    expect(await probe(MAX_ATTACHMENT_REQUEST_BODY_BYTES)).toBe(404);
-    expect(await probe(MAX_ATTACHMENT_REQUEST_BODY_BYTES + 1)).toBe(413);
-  } finally { proxy.stop(true); }
+    const large = DEFAULT_MAX_REQUEST_BODY_BYTES + 1;
+    for (const url of [proxy.url, new URL("/agent-attachment-drafts/%2Fescape/attachments", proxy.url), new URL(`${attachment.pathname}/delete`, proxy.url)]) {
+      expect((await postUpload(url, { host, "content-length": large })).status).toBe(413);
+    }
+    for (const host of ["system.agents-in-the-cloud.localhost", "p41001.agents-in-the-cloud.localhost"]) {
+      expect((await postUpload(attachment, { host, "content-length": large })).status).toBe(413);
+    }
+    expect((await postUpload(proxy.url, { host, "transfer-encoding": "chunked" }, uploadBytes(33))).status).toBe(413);
+    expect((await postUpload(attachment, { host, "content-length": MAX_ATTACHMENT_BYTES + 1 })).status).toBe(413);
+    expect((await postUpload(attachment, { host, "content-length": MAX_ATTACHMENT_REQUEST_BODY_BYTES + 1, "content-type": "multipart/form-data; boundary=x" })).status).toBe(413);
+    expect(forwarded).toBe(0);
+    expect(await postUpload(proxy.url, { host, "transfer-encoding": "chunked" }, uploadBytes(32))).toEqual({ status: 200, body: "32" });
+    expect(upstream.mock.calls.at(-1)?.[1]?.timeout).toBeUndefined();
+    expect(await postUpload(attachment, { host, "content-length": large }, uploadBytes(large))).toEqual({ status: 200, body: String(large) });
+    expect(upstream.mock.calls.at(-1)?.[1]?.timeout).toBe(false);
+  } finally { upstream.mockRestore(); proxy.stop(true); backend.stop(true); }
 });
 
 test("local routing preserves HTTP cookies and WebSocket traffic", async () => {

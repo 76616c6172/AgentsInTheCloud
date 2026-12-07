@@ -14,7 +14,7 @@ import {
   StoppedWorkspaceError,
 } from "@agents-in-the-cloud/proxy-ingress/server";
 import { agentsInTheCloudName, type WorkspaceAppBackend, type WorkspaceAppRef, type WorkspaceServerAppResolver, type WorkspaceServerProvisioningHook, type WorkspaceServerSocketHandler, type WorkspaceServerSocketSession } from "@agents-in-the-cloud/shared";
-import { MAX_ATTACHMENT_REQUEST_BODY_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
+import { isLargeAttachmentUploadRequest, limitRequestBody, MAX_ATTACHMENT_REQUEST_BODY_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
 import { response, textResponse } from "@agents-in-the-cloud/shared/http";
 import { agentsInTheCloudThemes, readThemeSetting } from "@agents-in-the-cloud/shared/theme";
 import { prepareWorkspaceRuntime, createWorkspace, ensureWorkspaceStarted, deleteWorkspace, ensureHostInotifyLimit, isWorkspaceRunning, listWorkspaces, resolveWorkspace, stopWorkspaceContainer, setWorkspaceParked, workspaceImageOutdated, workspacePortBackend, workspaceSetupProvisioningHook } from "@agents-in-the-cloud/workspace";
@@ -275,12 +275,14 @@ const server = Bun.serve<SocketData>({
   // Keep long-lived upgraded sockets and slow workspace app proxy requests
   // alive well beyond Bun's short default idle timeout.
   idleTimeout: 255,
-  async fetch(request, server) {
-    const url = new URL(request.url);
+  async fetch(incoming, server) {
+    const url = new URL(incoming.url);
+    const request = await limitRequestBody(incoming, isLargeAttachmentUploadRequest(incoming.method, url.pathname));
+    if (request instanceof Response) return request;
     const mcpResponse = await handleAgentMcpRequest(request);
     if (mcpResponse) return mcpResponse;
 
-    const originRejection = managementOriginRejection(request, server.requestIP(request)?.address);
+    const originRejection = managementOriginRejection(request, server.requestIP(incoming)?.address);
     if (originRejection) return originRejection;
 
     const canonical = await handleCanonicalWorkspaceRequest(request, workspaceIngress);
@@ -289,7 +291,7 @@ const server = Bun.serve<SocketData>({
     if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
       const socketData = await validateSocket(request, url);
       if (!socketData) return textResponse("not found", { status: 404 });
-      if (server.upgrade(request, { data: socketData })) return undefined;
+      if (server.upgrade(incoming, { data: socketData })) return undefined;
       return textResponse("websocket upgrade failed", { status: 400 });
     }
 
