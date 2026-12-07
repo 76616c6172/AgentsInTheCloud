@@ -4,8 +4,8 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { attachmentSizeMessage, MAX_ATTACHMENT_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
-import { join } from "node:path";
-import { getAgentsInTheCloudRuntimeContext, isNotFoundError, shellQuote } from "@agents-in-the-cloud/core";
+import { dirname, join } from "node:path";
+import { getAgentsInTheCloudRuntimeContext, isNotFoundError, shellQuote, withCommandSignal } from "@agents-in-the-cloud/core";
 import { execWorkspaceShell } from "@agents-in-the-cloud/workspace";
 import type { WorkspaceAgentInput } from "@agents-in-the-cloud/shared";
 const maxInlineImageBytes = 20 * 1024 ** 2;
@@ -175,18 +175,19 @@ async function* attachmentBytes(path: string) {
   yield* createReadStream(path, { highWaterMark: 64 * 1024 });
 }
 
-export async function copyAttachmentIntoWorkspace(workspaceId: string, staged: StagedAttachment, target: string): Promise<void> {
-  const directory = shellQuote(target.slice(0, target.lastIndexOf("/")));
-  const result = await execWorkspaceShell(
-    workspaceId,
-    `set -e
-mkdir -p ${directory}
-tmp=$(mktemp ${directory}/.attachment.XXXXXXXX)
-trap 'rm -f -- "$tmp"' EXIT
-cat > "$tmp"
-test "$(stat -c %s -- "$tmp")" -eq ${staged.size}
-mv -fT -- "$tmp" ${shellQuote(target)}`,
-    { stdin: attachmentBytes(staged.path) },
-  );
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || result.stdout.trim() || `could not copy attachment ${staged.name} into workspace`);
+export async function copyAttachmentIntoWorkspace(workspaceId: string, staged: StagedAttachment, target: string, exec = execWorkspaceShell): Promise<void> {
+  const directory = dirname(target);
+  const temp = shellQuote(join(directory, `.attachment.${crypto.randomUUID()}`));
+  try {
+    const result = await exec(workspaceId, `set -eC
+mkdir -p -- ${shellQuote(directory)}
+umask 077
+cat > ${temp}
+test "$(stat -c %s -- ${temp})" -eq ${staged.size}
+mv -fT -- ${temp} ${shellQuote(target)}`, { stdin: attachmentBytes(staged.path) });
+    if (result.exitCode !== 0) throw new Error(result.stderr.trim() || result.stdout.trim() || `could not copy attachment ${staged.name} into workspace`);
+  } catch (error) {
+    await withCommandSignal(AbortSignal.timeout(10_000), () => exec(workspaceId, `rm -f -- ${temp}`)).catch(cleanupError => console.warn(cleanupError));
+    throw error;
+  }
 }

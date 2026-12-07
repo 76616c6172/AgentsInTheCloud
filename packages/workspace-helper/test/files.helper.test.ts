@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rename, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, readdir, rename, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildGoProgram } from "@agents-in-the-cloud/core";
+import { copyAttachmentIntoWorkspace } from "../../prompt/src/server/attachment-drafts.ts";
+import { buildGoProgram, commandSignal, withCommandSignal } from "@agents-in-the-cloud/core";
 import { closeWorkspaceHelper, openWorkspaceFile, runWorkspaceProcess, statWorkspaceFiles, WorkspaceHelperError, WorkspaceHelperStatus } from "../src/index.ts";
 
 let directory: string;
@@ -76,6 +77,30 @@ test("child exit releases paused stdin without waiting for next or return", asyn
   expect(result.exitCode).toBe(7);
   expect(reading && returned).toBe(true);
 }, 2000);
+
+test("cancelling a gRPC attachment copy removes the partial file and preserves the destination", async () => {
+  const dir = join(directory, "attachment copy");
+  await mkdir(dir);
+  const target = join(dir, "previous.bin");
+  const source = join(directory, "source.bin");
+  await writeFile(target, "original");
+  await writeFile(source, "");
+  const size = 256 * 1024 ** 2;
+  await truncate(source, size);
+  const cancel = new AbortController();
+  const staged = { id: crypto.randomUUID(), name: "source.bin", path: source, size, isImage: false };
+  const copying = withCommandSignal(cancel.signal, () => copyAttachmentIntoWorkspace("test", staged, target, async (_id, script, options) => {
+    const result = await runWorkspaceProcess(socket, { user: "agents-in-the-cloud", argv: ["sh", "-c", script] }, { stdin: options?.stdin, signal: commandSignal() });
+    return { ...result, stdout: result.stdout.toString(), stderr: result.stderr.toString(), durationMs: 0 };
+  }));
+  while (!(await readdir(dir)).some(name => name.startsWith(".attachment.") && Bun.file(join(dir, name)).size > 0)) {
+    await Promise.race([Bun.sleep(5), copying.then(() => { throw new Error("copy finished before cancellation"); })]);
+  }
+  cancel.abort(new Error("cancel copy"));
+  await expect(copying).rejects.toThrow("cancel copy");
+  expect(await readdir(dir)).toEqual(["previous.bin"]);
+  expect(await Bun.file(target).text()).toBe("original");
+});
 
 test("stats decode into kinds, with zero values restored", async () => {
   const files = join(directory, "files");
