@@ -277,36 +277,36 @@ const server = Bun.serve<SocketData>({
   idleTimeout: 255,
   async fetch(incoming, server) {
     const url = new URL(incoming.url);
-    const request = await limitRequestBody(incoming, isLargeAttachmentUploadRequest(incoming.method, url.pathname));
-    if (request instanceof Response) return request;
-    const mcpResponse = await handleAgentMcpRequest(request);
-    if (mcpResponse) return mcpResponse;
+    return limitRequestBody(incoming, isLargeAttachmentUploadRequest(incoming.method, url.pathname), async request => {
+      const mcpResponse = await handleAgentMcpRequest(request);
+      if (mcpResponse) return mcpResponse;
 
-    const originRejection = managementOriginRejection(request, server.requestIP(incoming)?.address);
-    if (originRejection) return originRejection;
+      const originRejection = managementOriginRejection(request, server.requestIP(incoming)?.address);
+      if (originRejection) return originRejection;
 
-    const canonical = await handleCanonicalWorkspaceRequest(request, workspaceIngress);
-    if (canonical) return canonical;
+      const canonical = await handleCanonicalWorkspaceRequest(request, workspaceIngress);
+      if (canonical) return canonical;
 
-    if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
-      const socketData = await validateSocket(request, url);
-      if (!socketData) return textResponse("not found", { status: 404 });
-      if (server.upgrade(incoming, { data: socketData })) return undefined;
-      return textResponse("websocket upgrade failed", { status: 400 });
-    }
+      if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
+        const socketData = await validateSocket(request, url);
+        if (!socketData) return textResponse("not found", { status: 404 });
+        if (server.upgrade(incoming, { data: socketData })) return undefined;
+        return textResponse("websocket upgrade failed", { status: 400 });
+      }
 
-    if (url.pathname === "/debug/connections" && request.method === "GET") {
-      return new Response(JSON.stringify({ cable: cableServer.stats(), ingress: workspaceIngress.inspect() }, null, 2), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-    }
+      if (url.pathname === "/debug/connections" && request.method === "GET") {
+        return new Response(JSON.stringify({ cable: cableServer.stats(), ingress: workspaceIngress.inspect() }, null, 2), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+      }
 
-    if (devReloadFile && url.pathname === "/__agents-in-the-cloud_dev_reload" && request.method === "GET") {
-      return new Response(Bun.file(devReloadFile), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-    }
+      if (devReloadFile && url.pathname === "/__agents-in-the-cloud_dev_reload" && request.method === "GET") {
+        return new Response(Bun.file(devReloadFile), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+      }
 
-    const staticResponse = await serveStatic(url.pathname, request);
-    if (staticResponse) return staticResponse;
+      const staticResponse = await serveStatic(url.pathname, request);
+      if (staticResponse) return staticResponse;
 
-    return await compressDynamicResponse(request, await app.fetch(request));
+      return await compressDynamicResponse(request, await app.fetch(request));
+    });
   },
   websocket: {
     perMessageDeflate: true,

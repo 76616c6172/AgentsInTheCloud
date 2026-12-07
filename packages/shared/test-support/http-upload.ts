@@ -1,7 +1,7 @@
 import { request } from "node:http";
 import { Readable } from "node:stream";
 
-export function postUpload(url: URL, headers: Record<string, string | number>, chunks?: Iterable<Uint8Array>) {
+export function postUpload(url: URL, headers: Record<string, string | number>, chunks?: Iterable<Uint8Array> | AsyncIterable<Uint8Array>) {
   return new Promise<{ status?: number; body: string }>((resolve, reject) => {
     const upload = request(url, { method: "POST", headers, signal: AbortSignal.timeout(15_000) }, async response => {
       try { resolve({ status: response.statusCode, body: Buffer.concat(await Array.fromAsync(response)).toString() }); }

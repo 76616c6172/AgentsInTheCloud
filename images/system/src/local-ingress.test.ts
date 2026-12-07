@@ -21,7 +21,7 @@ test("only the app's attachment POST gets the large body and upstream timeout al
       return new Response(String(size));
     },
   });
-  const proxy = startLocalIngress(() => backend.port!, 0, 32);
+  const proxy = startLocalIngress(() => backend.port!, 0);
   const host = "agents-in-the-cloud.localhost";
   const attachment = new URL("/agent-attachment-drafts/test-draft/attachments", proxy.url);
   const upstream = spyOn(globalThis, "fetch");
@@ -33,15 +33,41 @@ test("only the app's attachment POST gets the large body and upstream timeout al
     for (const host of ["system.agents-in-the-cloud.localhost", "p41001.agents-in-the-cloud.localhost"]) {
       expect((await postUpload(attachment, { host, "content-length": large })).status).toBe(413);
     }
-    expect((await postUpload(proxy.url, { host, "transfer-encoding": "chunked" }, uploadBytes(33))).status).toBe(413);
     expect((await postUpload(attachment, { host, "content-length": MAX_ATTACHMENT_BYTES + 1 })).status).toBe(413);
     expect((await postUpload(attachment, { host, "content-length": MAX_ATTACHMENT_REQUEST_BODY_BYTES + 1, "content-type": "multipart/form-data; boundary=x" })).status).toBe(413);
     expect(forwarded).toBe(0);
+    expect((await postUpload(proxy.url, { host, "transfer-encoding": "chunked" }, uploadBytes(large))).status).toBe(413);
     expect(await postUpload(proxy.url, { host, "transfer-encoding": "chunked" }, uploadBytes(32))).toEqual({ status: 200, body: "32" });
     expect(upstream.mock.calls.at(-1)?.[1]?.timeout).toBeUndefined();
     expect(await postUpload(attachment, { host, "content-length": large }, uploadBytes(large))).toEqual({ status: 200, body: String(large) });
     expect(upstream.mock.calls.at(-1)?.[1]?.timeout).toBe(false);
   } finally { upstream.mockRestore(); proxy.stop(true); backend.stop(true); }
+});
+
+test("a preview receives the first 64 KiB of a chunked POST before client EOF", async () => {
+  const half = Buffer.alloc(64 * 1024);
+  const received = Promise.withResolvers<void>();
+  let bytes = 0;
+  const preview = Bun.serve({ hostname: "127.0.0.1", port: 41991, async fetch(request) {
+    for await (const chunk of request.body!) {
+      bytes += chunk.byteLength;
+      if (bytes === half.length) received.resolve();
+    }
+    return new Response(String(bytes));
+  } });
+  const proxy = startLocalIngress(() => 3000, 0);
+  let beforeEOF = 0;
+  async function* chunks() {
+    yield half;
+    await Promise.race([received.promise, Bun.sleep(2000)]);
+    beforeEOF = bytes;
+    yield half;
+  }
+  try {
+    const headers = { host: `p${preview.port}.agents-in-the-cloud.localhost`, "transfer-encoding": "chunked" };
+    expect(await postUpload(proxy.url, headers, chunks())).toEqual({ status: 200, body: "131072" });
+    expect(beforeEOF).toBe(half.length);
+  } finally { proxy.stop(true); preview.stop(true); }
 });
 
 test("local routing preserves HTTP cookies and WebSocket traffic", async () => {

@@ -1,4 +1,4 @@
-import { DEFAULT_MAX_REQUEST_BODY_BYTES, isLargeAttachmentUploadRequest, limitRequestBody, MAX_ATTACHMENT_REQUEST_BODY_BYTES } from "../../../packages/shared/src/attachment-limits.ts";
+import { isLargeAttachmentUploadRequest, limitRequestBody, MAX_ATTACHMENT_REQUEST_BODY_BYTES } from "../../../packages/shared/src/attachment-limits.ts";
 import { closeWebSocket, forwardToUpstream, maxSocketBufferedBytes } from "../../../packages/proxy-ingress/src/ingress/websocket.ts";
 
 export function localTarget(host: string, appPort: number): number | undefined {
@@ -8,7 +8,7 @@ export function localTarget(host: string, appPort: number): number | undefined {
   const preview = /^p(41\d{3})\.agents-in-the-cloud\.localhost$/.exec(hostname ?? "");
   return preview ? Number(preview[1]) : undefined;
 }
-export function startLocalIngress(appPort: () => number, listenPort = 3080, defaultBodyLimit = DEFAULT_MAX_REQUEST_BODY_BYTES) {
+export function startLocalIngress(appPort: () => number, listenPort = 3080) {
   return Bun.serve<{ upstream: WebSocket }>({
     hostname: "0.0.0.0", port: listenPort, idleTimeout: 0,
     maxRequestBodySize: MAX_ATTACHMENT_REQUEST_BODY_BYTES,
@@ -18,34 +18,34 @@ export function startLocalIngress(appPort: () => number, listenPort = 3080, defa
       if (!port) return new Response("Unknown AgentsInTheCloud endpoint", { status: 404 });
       const url = new URL(incoming.url);
       const attachment = host.split(":")[0] === "agents-in-the-cloud.localhost" && port !== 3001 && isLargeAttachmentUploadRequest(incoming.method, url.pathname);
-      const request = await limitRequestBody(incoming, attachment, defaultBodyLimit);
-      if (request instanceof Response) return request;
-      const target = `127.0.0.1:${port}${url.pathname}${url.search}`;
-      if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
+      return limitRequestBody(incoming, attachment, async request => {
+        const target = `127.0.0.1:${port}${url.pathname}${url.search}`;
+        if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
+          const headers = new Headers(request.headers);
+          const protocols = headers.get("sec-websocket-protocol")?.split(",").map(value => value.trim()) ?? [];
+          for (const name of ["sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions", "sec-websocket-protocol", "connection", "upgrade"]) headers.delete(name);
+          const upstream = new WebSocket(`ws://${target}`, { headers: Object.fromEntries(headers), protocols });
+          upstream.binaryType = "arraybuffer";
+          try {
+            await new Promise<void>((resolve, reject) => {
+              const timer = setTimeout(() => { upstream.close(); reject(new Error("AgentsInTheCloud WebSocket timed out")); }, 5000);
+              upstream.addEventListener("open", () => { clearTimeout(timer); resolve(); }, { once: true });
+              upstream.addEventListener("error", () => { clearTimeout(timer); reject(new Error("AgentsInTheCloud WebSocket is unavailable")); }, { once: true });
+            });
+            if (server.upgrade(incoming, { data: { upstream }, headers: upstream.protocol ? { "sec-websocket-protocol": upstream.protocol } : undefined })) return;
+            upstream.close();
+          } catch (error) { return new Response(String(error), { status: 502 }); }
+          return new Response("WebSocket upgrade failed", { status: 400 });
+        }
         const headers = new Headers(request.headers);
-        const protocols = headers.get("sec-websocket-protocol")?.split(",").map(value => value.trim()) ?? [];
-        for (const name of ["sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions", "sec-websocket-protocol", "connection", "upgrade"]) headers.delete(name);
-        const upstream = new WebSocket(`ws://${target}`, { headers: Object.fromEntries(headers), protocols });
-        upstream.binaryType = "arraybuffer";
+        headers.delete("connection");
+        headers.delete("transfer-encoding");
+        headers.set("accept-encoding", "identity");
         try {
-          await new Promise<void>((resolve, reject) => {
-            const timer = setTimeout(() => { upstream.close(); reject(new Error("AgentsInTheCloud WebSocket timed out")); }, 5000);
-            upstream.addEventListener("open", () => { clearTimeout(timer); resolve(); }, { once: true });
-            upstream.addEventListener("error", () => { clearTimeout(timer); reject(new Error("AgentsInTheCloud WebSocket is unavailable")); }, { once: true });
-          });
-          if (server.upgrade(incoming, { data: { upstream }, headers: upstream.protocol ? { "sec-websocket-protocol": upstream.protocol } : undefined })) return;
-          upstream.close();
-        } catch (error) { return new Response(String(error), { status: 502 }); }
-        return new Response("WebSocket upgrade failed", { status: 400 });
-      }
-      const headers = new Headers(request.headers);
-      headers.delete("connection");
-      headers.delete("transfer-encoding");
-      headers.set("accept-encoding", "identity");
-      try {
-        const response = await fetch(`http://${target}`, { method: request.method, headers, body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body, signal: request.signal, ...(attachment && { timeout: false }), redirect: "manual" });
-        return response;
-      } catch (error) { return new Response(`AgentsInTheCloud endpoint is unavailable: ${String(error)}`, { status: 502 }); }
+          const response = await fetch(`http://${target}`, { method: request.method, headers, body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body, signal: request.signal, ...(attachment && { timeout: false }), redirect: "manual" });
+          return response;
+        } catch (error) { return new Response(`AgentsInTheCloud endpoint is unavailable: ${String(error)}`, { status: 502 }); }
+      });
     },
     websocket: {
       backpressureLimit: maxSocketBufferedBytes, closeOnBackpressureLimit: true,
