@@ -1,6 +1,6 @@
 import { extensionOf, imageMimeByExtension } from "@agents-in-the-cloud/shared/file-metadata";
 import { createHash } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { attachmentSizeMessage, MAX_ATTACHMENT_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { getAgentsInTheCloudRuntimeContext, isNotFoundError, shellQuote } from "@agents-in-the-cloud/core";
 import { execWorkspaceShell } from "@agents-in-the-cloud/workspace";
 import type { WorkspaceAgentInput } from "@agents-in-the-cloud/shared";
+const maxInlineImageBytes = 20 * 1024 ** 2;
 type ImageRef = WorkspaceAgentInput["images"][number];
 
 export interface StagedAttachment {
@@ -154,7 +155,7 @@ export async function deliverAttachmentDraft(workspaceId: string, draftId: strin
   const images: ImageRef[] = [];
   const attachmentNotes: string[] = [];
   for (const attachment of staged) {
-    if (attachment.isImage) {
+    if (attachment.isImage && attachment.size <= maxInlineImageBytes) {
       const data = await readFile(attachment.path);
       images.push({ mimeType: imageMimeByExtension[extensionOf(attachment.name)]!, data: data.toString("base64") });
     } else {
@@ -170,12 +171,22 @@ async function deliverFileAttachment(workspaceId: string, staged: StagedAttachme
   return `[Attached file copied into the workspace at ${target}]`;
 }
 
+async function* attachmentBytes(path: string) {
+  yield* createReadStream(path, { highWaterMark: 64 * 1024 });
+}
+
 export async function copyAttachmentIntoWorkspace(workspaceId: string, staged: StagedAttachment, target: string): Promise<void> {
-  const content = await readFile(staged.path);
+  const directory = shellQuote(target.slice(0, target.lastIndexOf("/")));
   const result = await execWorkspaceShell(
     workspaceId,
-    `mkdir -p ${shellQuote(target.slice(0, target.lastIndexOf("/")))} && base64 -d > ${shellQuote(target)}`,
-    { stdin: content.toString("base64") },
+    `set -e
+mkdir -p ${directory}
+tmp=$(mktemp ${directory}/.attachment.XXXXXXXX)
+trap 'rm -f -- "$tmp"' EXIT
+cat > "$tmp"
+test "$(stat -c %s -- "$tmp")" -eq ${staged.size}
+mv -fT -- "$tmp" ${shellQuote(target)}`,
+    { stdin: attachmentBytes(staged.path) },
   );
   if (result.exitCode !== 0) throw new Error(result.stderr.trim() || result.stdout.trim() || `could not copy attachment ${staged.name} into workspace`);
 }

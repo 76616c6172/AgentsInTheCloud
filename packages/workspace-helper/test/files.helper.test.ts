@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rename, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildGoProgram } from "@agents-in-the-cloud/core";
-import { closeWorkspaceHelper, openWorkspaceFile, statWorkspaceFiles, WorkspaceHelperError, WorkspaceHelperStatus } from "../src/index.ts";
+import { closeWorkspaceHelper, openWorkspaceFile, runWorkspaceProcess, statWorkspaceFiles, WorkspaceHelperError, WorkspaceHelperStatus } from "../src/index.ts";
 
 let directory: string;
 let socket: string;
@@ -31,6 +32,36 @@ afterAll(async () => {
   helper.kill();
   await helper.exited;
   await Bun.spawn(["sudo", "-n", "rm", "-rf", directory]).exited;
+});
+
+test("exec stdin copies binary chunks through a pipe until EOF", async () => {
+  const hash = createHash("sha256");
+  async function* input() {
+    for (let i = 0; i < 64; i++) {
+      const chunk = new Uint8Array(65539).map((_, n) => (i + n) % 256);
+      hash.update(chunk);
+      yield chunk;
+    }
+  }
+  const result = await runWorkspaceProcess(socket, { user: "agents-in-the-cloud", workdir: directory,
+    argv: ["sh", "-c", "cat > copy.bin && sha256sum copy.bin && wc -c < copy.bin"],
+  }, { stdin: input() });
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.toString()).toBe(`${hash.digest("hex")}  copy.bin\n${64 * 65539}\n`);
+});
+
+test("a command exiting without reading stdin stops a backpressured producer", async () => {
+  let stopped = false;
+  async function* input() {
+    const chunk = new Uint8Array(64 * 1024);
+    try {
+      for (let i = 0; i < 1024; i++) yield chunk;
+      throw new Error("input was not backpressured");
+    } finally { stopped = true; }
+  }
+  const result = await runWorkspaceProcess(socket, { user: "agents-in-the-cloud", argv: ["sh", "-c", "sleep 0.1; exit 7"] }, { stdin: input() });
+  expect(result.exitCode).toBe(7);
+  expect(stopped).toBe(true);
 });
 
 test("stats decode into kinds, with zero values restored", async () => {
