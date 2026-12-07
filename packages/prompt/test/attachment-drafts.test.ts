@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,6 +12,7 @@ import {
   validDraftId,
 } from "@agents-in-the-cloud/prompt/server";
 
+import { renderAttachmentChip } from "../src/server/render-attachments.ts";
 import { handleAttachmentRequest } from "../src/server/attachment-routes.ts";
 
 let dir: string | undefined;
@@ -119,7 +120,7 @@ describe("Draft image reads", () => {
     const response = (await handleAttachmentRequest(new Request(url), url))!;
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("image/png");
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Cache-Control")).toBe("no-store, no-transform");
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(response.headers.get("Content-Security-Policy")).toContain("sandbox");
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
@@ -127,6 +128,23 @@ describe("Draft image reads", () => {
     await removeStagedAttachments(draftId, [image.id]);
     expect((await handleAttachmentRequest(new Request(url), url))!.status).toBe(404);
   });
+
+  for (const extension of ["png", "svg"]) {
+    test(`oversized ${extension} is a file chip and has no inline preview body`, async () => {
+      await dataDir();
+      const draftId = crypto.randomUUID();
+      const staged = await stageAttachment(draftId, new File(["image"], `large.${extension}`));
+      await truncate(staged.path, 20 * 1024 ** 2 + 1);
+      const [attachment] = await listStagedAttachments(draftId);
+      const chip = renderAttachmentChip(attachment!, draftId);
+      expect(chip).toContain("agent-chip-name");
+      expect(chip).not.toContain("<img");
+      const url = new URL(`http://localhost/agent-attachment-drafts/${draftId}/attachments/${staged.id}`);
+      const response = await handleAttachmentRequest(new Request(url, { headers: { "Accept-Encoding": "gzip" } }), url);
+      expect(response?.status).toBe(404);
+      expect(await response!.text()).toBe("Image not found");
+    });
+  }
 
   test("rejects non-images, invalid identities, and attachments from another draft", async () => {
     await dataDir();

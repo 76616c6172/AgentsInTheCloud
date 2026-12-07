@@ -1,5 +1,5 @@
 import { make as multipartParser, type Parser } from "multipasta";
-import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_REQUEST_BODY_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
+import { canInlineAttachmentImage, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_REQUEST_BODY_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
 import { extensionOf, imageMimeByExtension } from "@agents-in-the-cloud/shared/file-metadata";
 import {
   AttachmentTooLarge,
@@ -17,10 +17,10 @@ export const handleAttachmentRequest = async (request: Request, url: URL): Promi
   let params: string[] | undefined;
   if ((params = matchRoute(url, /^\/agent-attachment-drafts\/([^/]+)\/attachments\/([^/]+)$/)) && request.method === "GET") {
     const attachment = await findStagedAttachment(params[0], params[1]);
-    if (!attachment?.isImage) return new Response("Image not found", { status: 404 });
+    if (!attachment || !canInlineAttachmentImage(attachment)) return new Response("Image not found", { status: 404 });
     return new Response(Bun.file(attachment.path), { headers: {
       "Content-Type": imageMimeByExtension[extensionOf(attachment.name)]!,
-      "Cache-Control": "no-store",
+      "Cache-Control": "no-store, no-transform",
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "default-src 'none'; sandbox",
     } });

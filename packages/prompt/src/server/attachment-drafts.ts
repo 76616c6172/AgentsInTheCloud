@@ -3,12 +3,11 @@ import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
-import { attachmentSizeMessage, MAX_ATTACHMENT_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
+import { attachmentSizeMessage, canInlineAttachmentImage, MAX_ATTACHMENT_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
 import { dirname, join } from "node:path";
 import { getAgentsInTheCloudRuntimeContext, isNotFoundError, shellQuote, withCommandSignal } from "@agents-in-the-cloud/core";
 import { execWorkspaceShell } from "@agents-in-the-cloud/workspace";
 import type { WorkspaceAgentInput } from "@agents-in-the-cloud/shared";
-const maxInlineImageBytes = 20 * 1024 ** 2;
 type ImageRef = WorkspaceAgentInput["images"][number];
 
 export interface StagedAttachment {
@@ -155,7 +154,7 @@ export async function deliverAttachmentDraft(workspaceId: string, draftId: strin
   const images: ImageRef[] = [];
   const attachmentNotes: string[] = [];
   for (const attachment of staged) {
-    if (attachment.isImage && attachment.size <= maxInlineImageBytes) {
+    if (canInlineAttachmentImage(attachment)) {
       const data = await readFile(attachment.path);
       images.push({ mimeType: imageMimeByExtension[extensionOf(attachment.name)]!, data: data.toString("base64") });
     } else {
