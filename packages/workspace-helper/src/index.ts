@@ -270,17 +270,23 @@ export interface WorkspaceRunResult { exitCode: number; stdout: Buffer; stderr: 
 export type WorkspaceStdin = string | Uint8Array | AsyncIterable<Uint8Array>;
 
 async function sendInput(call: HelperCall<ExecRequest>, input: WorkspaceStdin, stopped: AbortSignal) {
-  const chunks = input instanceof Object && Symbol.asyncIterator in input ? input : [encode(input)];
-  for await (const chunk of chunks) {
-    for (let offset = 0; offset < chunk.length; offset += stdinChunkBytes) {
+  const iterator = input instanceof Object && Symbol.asyncIterator in input ? input[Symbol.asyncIterator]() : [encode(input)].values();
+  const close = async () => { try { await iterator.return?.(); } catch { return; } };
+  stopped.addEventListener("abort", close, { once: true });
+  try {
+    while (!stopped.aborted) {
+      const chunk = await iterator.next();
       if (stopped.aborted) return;
-      if (!call.write({ stdin: chunk.subarray(offset, offset + stdinChunkBytes) })) {
-        try { await once(call, "drain", { signal: stopped }); }
-        catch (error) { if (stopped.aborted) return; throw error; }
+      if (chunk.done) { call.end(); return; }
+      for (let offset = 0; offset < chunk.value.length; offset += stdinChunkBytes) {
+        if (!call.write({ stdin: chunk.value.subarray(offset, offset + stdinChunkBytes) })) await once(call, "drain", { signal: stopped });
       }
     }
+  } catch (error) {
+    if (!stopped.aborted) { void close(); throw error; }
+  } finally {
+    stopped.removeEventListener("abort", close);
   }
-  call.end();
 }
 
 export async function runWorkspaceProcess(socketPath: string, start: Omit<WorkspaceExecStart, "stdin" | "terminal">, options: { stdin?: WorkspaceStdin; signal?: AbortSignal; waitForReady?: boolean } = {}): Promise<WorkspaceRunResult> {
@@ -290,7 +296,7 @@ export async function runWorkspaceProcess(socketPath: string, start: Omit<Worksp
     const [stdout, stderr, exit] = await Promise.all([
       new Response(received.stdout).arrayBuffer(), new Response(received.stderr).arrayBuffer(),
       exited.finally(() => stopped.abort()),
-      options.stdin === undefined ? undefined : sendInput(call, options.stdin, stopped.signal),
+      options.stdin === undefined ? undefined : Promise.race([sendInput(call, options.stdin, stopped.signal), exited]),
     ]);
     return { exitCode: exitStatus(exit), stdout: Buffer.from(stdout), stderr: Buffer.from(stderr) };
   } catch (error) {

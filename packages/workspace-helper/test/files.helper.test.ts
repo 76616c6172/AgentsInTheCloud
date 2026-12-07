@@ -64,6 +64,19 @@ test("a command exiting without reading stdin stops a backpressured producer", a
   expect(stopped).toBe(true);
 });
 
+test("child exit releases paused stdin without waiting for next or return", async () => {
+  let reading = false;
+  let returned = false;
+  const paused = new Promise<IteratorResult<Uint8Array>>(() => {});
+  const stdin = { [Symbol.asyncIterator]() { return {
+    next() { reading = true; return paused; },
+    return() { returned = true; return paused; },
+  }; } };
+  const result = await runWorkspaceProcess(socket, { user: "agents-in-the-cloud", argv: ["sh", "-c", "exit 7"] }, { stdin });
+  expect(result.exitCode).toBe(7);
+  expect(reading && returned).toBe(true);
+}, 2000);
+
 test("stats decode into kinds, with zero values restored", async () => {
   const files = join(directory, "files");
   await mkdir(files);
