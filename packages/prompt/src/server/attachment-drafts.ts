@@ -1,8 +1,11 @@
 import { extensionOf, imageMimeByExtension } from "@agents-in-the-cloud/shared/file-metadata";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { getAgentsInTheCloudRuntimeContext, isNotFoundError, shellQuote } from "@agents-in-the-cloud/core";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import { attachmentSizeMessage, canInlineAttachmentImage, MAX_ATTACHMENT_BYTES, validDraftId } from "@agents-in-the-cloud/shared/attachment-limits";
+import { dirname, join } from "node:path";
+import { getAgentsInTheCloudRuntimeContext, isNotFoundError, shellQuote, withCommandSignal } from "@agents-in-the-cloud/core";
 import { execWorkspaceShell } from "@agents-in-the-cloud/workspace";
 import type { WorkspaceAgentInput } from "@agents-in-the-cloud/shared";
 type ImageRef = WorkspaceAgentInput["images"][number];
@@ -28,9 +31,7 @@ export function attachmentDraftDir(draftId: string): string {
   return join(attachmentDraftsDir(), draftId);
 }
 
-export function validDraftId(draftId: string): boolean {
-  return /^[a-zA-Z0-9_-]{8,80}$/.test(draftId);
-}
+export { validDraftId };
 
 export function agentAttachmentDraftId(workspaceId: string, agentId: string): string {
   const digest = createHash("sha256").update(JSON.stringify([workspaceId, agentId])).digest("hex");
@@ -43,17 +44,46 @@ export function validAttachmentId(attachmentId: string): boolean {
 
 export function sanitizeFilename(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? "file";
+  if (base === "." || base === "..") return "file";
   return base.replace(/[^a-zA-Z0-9._ ()-]/g, "_").slice(0, 120) || "file";
 }
 
-export async function stageAttachment(draftId: string, file: File): Promise<StagedAttachment> {
+export class AttachmentTooLarge extends Error {
+  constructor() { super(attachmentSizeMessage); }
+}
+
+interface UploadFile {
+  readonly name: string;
+  readonly size?: number;
+  stream(): ReadableStream<Uint8Array>;
+}
+
+export async function stageAttachment(draftId: string, file: UploadFile, maxBytes = MAX_ATTACHMENT_BYTES): Promise<StagedAttachment> {
   if (!validDraftId(draftId)) throw new Error(`invalid attachment draft id: ${draftId}`);
-  const attachmentId = crypto.randomUUID();
-  const name = sanitizeFilename(file.name || "file");
-  const dir = join(attachmentDraftDir(draftId), attachmentId);
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, name), Buffer.from(await file.arrayBuffer()));
-  return { id: attachmentId, name, path: join(dir, name), size: file.size, isImage: Boolean(imageMimeByExtension[extensionOf(name)]) };
+  if (file.size !== undefined && file.size > maxBytes) throw new AttachmentTooLarge();
+  const id = crypto.randomUUID();
+  const dir = join(attachmentDraftDir(draftId), id);
+  const partial = join(attachmentDraftsDir(), `${id}.upload`);
+  const body = join(partial, "body");
+  let size = 0;
+  await mkdir(attachmentDraftDir(draftId), { recursive: true });
+  await mkdir(partial);
+  try {
+    await pipeline(async function* () {
+      for await (const chunk of file.stream()) {
+        size += chunk.byteLength;
+        if (size > maxBytes) throw new AttachmentTooLarge();
+        yield chunk;
+      }
+    }, createWriteStream(body));
+    const name = sanitizeFilename(file.name);
+    await rename(body, join(partial, name));
+    await rename(partial, dir);
+    return { id, name, path: join(dir, name), size, isImage: Boolean(imageMimeByExtension[extensionOf(name)]) };
+  } catch (error) {
+    await rm(partial, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 export async function findStagedAttachment(draftId: string, attachmentId: string): Promise<StagedAttachment | undefined> {
@@ -122,7 +152,7 @@ export async function deliverAttachmentDraft(workspaceId: string, draftId: strin
   const images: ImageRef[] = [];
   const attachmentNotes: string[] = [];
   for (const attachment of staged) {
-    if (attachment.isImage) {
+    if (canInlineAttachmentImage(attachment)) {
       const data = await readFile(attachment.path);
       images.push({ mimeType: imageMimeByExtension[extensionOf(attachment.name)]!, data: data.toString("base64") });
     } else {
@@ -138,12 +168,23 @@ async function deliverFileAttachment(workspaceId: string, staged: StagedAttachme
   return `[Attached file copied into the workspace at ${target}]`;
 }
 
-export async function copyAttachmentIntoWorkspace(workspaceId: string, staged: StagedAttachment, target: string): Promise<void> {
-  const content = await readFile(staged.path);
-  const result = await execWorkspaceShell(
-    workspaceId,
-    `mkdir -p ${shellQuote(target.slice(0, target.lastIndexOf("/")))} && base64 -d > ${shellQuote(target)}`,
-    { stdin: content.toString("base64") },
-  );
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || result.stdout.trim() || `could not copy attachment ${staged.name} into workspace`);
+async function* attachmentBytes(path: string) {
+  yield* createReadStream(path, { highWaterMark: 64 * 1024 });
+}
+
+export async function copyAttachmentIntoWorkspace(workspaceId: string, staged: StagedAttachment, target: string, exec = execWorkspaceShell): Promise<void> {
+  const directory = dirname(target);
+  const temp = shellQuote(join(directory, `.attachment.${crypto.randomUUID()}`));
+  try {
+    const result = await exec(workspaceId, `set -eC
+mkdir -p -- ${shellQuote(directory)}
+umask 077
+cat > ${temp}
+test "$(stat -c %s -- ${temp})" -eq ${staged.size}
+mv -fT -- ${temp} ${shellQuote(target)}`, { stdin: attachmentBytes(staged.path) });
+    if (result.exitCode !== 0) throw new Error(result.stderr.trim() || result.stdout.trim() || `could not copy attachment ${staged.name} into workspace`);
+  } catch (error) {
+    await withCommandSignal(AbortSignal.timeout(10_000), () => exec(workspaceId, `rm -f -- ${temp}`)).catch(cleanupError => console.warn(cleanupError));
+    throw error;
+  }
 }

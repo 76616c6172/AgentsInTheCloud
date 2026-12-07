@@ -2,10 +2,12 @@ import { buttonHtml } from "@agents-in-the-cloud/design-system/button";
 import { Icons } from "@agents-in-the-cloud/design-system/icons";
 import { escapeHtml, domId, formatBytes } from "@agents-in-the-cloud/shared";
 
+import { canInlineAttachmentImage } from "@agents-in-the-cloud/shared/attachment-limits";
+
 export function renderAttachmentChip(attachment: { id: string; name: string; size: number; isImage: boolean }, draftId: string): string {
   const chipId = domId("agent_draft_chip", draftId, attachment.id);
   const previewUrl = `/agent-attachment-drafts/${encodeURIComponent(draftId)}/attachments/${encodeURIComponent(attachment.id)}`;
-  const content = attachment.isImage
+  const content = canInlineAttachmentImage(attachment)
     ? buttonHtml({
       type: "button", variant: "secondary",
       content: { kind: "caption", caption: attachment.name, iconHtml: `<img class="agent-chip-thumbnail" src="${escapeHtml(previewUrl)}" alt="${escapeHtml(attachment.name)}">` },

@@ -1,3 +1,4 @@
+import { attachmentSizeMessage, MAX_ATTACHMENT_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
 import type { WorkspaceClientControllerConstructor as StimulusControllerConstructor } from "@agents-in-the-cloud/shared";
 
 declare global {
@@ -102,16 +103,18 @@ export function createAgentAttachmentsController(Controller: StimulusControllerC
     }
 
     private upload(file: File): void {
+      if (file.size > MAX_ATTACHMENT_BYTES) { this.showStatus(attachmentSizeMessage); return; }
       const temp = document.createElement("span");
       temp.className = "agent-chip uploading";
       temp.innerHTML = `<span class="agent-chip-ico">⬆</span><span class="agent-chip-name"></span><span class="agent-chip-prog"><i style="width:0%"></i></span>`;
       temp.querySelector(".agent-chip-name")!.textContent = file.name;
       this.rowTarget.appendChild(temp);
 
-      const data = new FormData();
-      data.append("file", file);
+      const url = new URL(this.uploadUrlValue, window.location.href);
+      url.searchParams.set("filename", file.name);
       const xhr = new XMLHttpRequest();
-      xhr.open("POST", this.uploadUrlValue);
+      xhr.open("POST", url);
+      xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
       xhr.setRequestHeader("Accept", "text/vnd.turbo-stream.html");
       xhr.upload.onprogress = (event) => {
         if (!event.lengthComputable) return;
@@ -121,6 +124,7 @@ export function createAgentAttachmentsController(Controller: StimulusControllerC
       xhr.onload = () => {
         temp.remove();
         if (xhr.status >= 200 && xhr.status < 300) window.Turbo?.renderStreamMessage(xhr.responseText);
+        else if (xhr.status === 413) this.showStatus(attachmentSizeMessage);
         else this.showStatus(`Could not attach ${file.name} (HTTP ${xhr.status}). Try again.`);
       };
       xhr.onerror = () => {
@@ -129,7 +133,7 @@ export function createAgentAttachmentsController(Controller: StimulusControllerC
         temp.querySelector(".agent-chip-ico")!.textContent = "✕";
         setTimeout(() => temp.remove(), 4000);
       };
-      xhr.send(data);
+      xhr.send(file);
     }
   };
 }

@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rename, symlink, utimes, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, realpath, readdir, rename, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildGoProgram } from "@agents-in-the-cloud/core";
-import { closeWorkspaceHelper, openWorkspaceFile, statWorkspaceFiles, WorkspaceHelperError, WorkspaceHelperStatus } from "../src/index.ts";
+import { copyAttachmentIntoWorkspace } from "../../prompt/src/server/attachment-drafts.ts";
+import { buildGoProgram, commandSignal, withCommandSignal } from "@agents-in-the-cloud/core";
+import { closeWorkspaceHelper, openWorkspaceFile, runWorkspaceProcess, statWorkspaceFiles, WorkspaceHelperError, WorkspaceHelperStatus } from "../src/index.ts";
 
 let directory: string;
 let socket: string;
@@ -31,6 +33,73 @@ afterAll(async () => {
   helper.kill();
   await helper.exited;
   await Bun.spawn(["sudo", "-n", "rm", "-rf", directory]).exited;
+});
+
+test("exec stdin copies binary chunks through a pipe until EOF", async () => {
+  const hash = createHash("sha256");
+  async function* input() {
+    for (let i = 0; i < 64; i++) {
+      const chunk = new Uint8Array(65539).map((_, n) => (i + n) % 256);
+      hash.update(chunk);
+      yield chunk;
+    }
+  }
+  const result = await runWorkspaceProcess(socket, { user: "agents-in-the-cloud", workdir: directory,
+    argv: ["sh", "-c", "cat > copy.bin && sha256sum copy.bin && wc -c < copy.bin"],
+  }, { stdin: input() });
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.toString()).toBe(`${hash.digest("hex")}  copy.bin\n${64 * 65539}\n`);
+});
+
+test("a command exiting without reading stdin stops a backpressured producer", async () => {
+  let stopped = false;
+  async function* input() {
+    const chunk = new Uint8Array(64 * 1024);
+    try {
+      for (let i = 0; i < 1024; i++) yield chunk;
+      throw new Error("input was not backpressured");
+    } finally { stopped = true; }
+  }
+  const result = await runWorkspaceProcess(socket, { user: "agents-in-the-cloud", argv: ["sh", "-c", "sleep 0.1; exit 7"] }, { stdin: input() });
+  expect(result.exitCode).toBe(7);
+  expect(stopped).toBe(true);
+});
+
+test("child exit releases paused stdin without waiting for next or return", async () => {
+  let reading = false;
+  let returned = false;
+  const paused = new Promise<IteratorResult<Uint8Array>>(() => {});
+  const stdin = { [Symbol.asyncIterator]() { return {
+    next() { reading = true; return paused; },
+    return() { returned = true; return paused; },
+  }; } };
+  const result = await runWorkspaceProcess(socket, { user: "agents-in-the-cloud", argv: ["sh", "-c", "exit 7"] }, { stdin });
+  expect(result.exitCode).toBe(7);
+  expect(reading && returned).toBe(true);
+}, 2000);
+
+test("cancelling a gRPC attachment copy removes the partial file and preserves the destination", async () => {
+  const dir = join(directory, "attachment copy");
+  await mkdir(dir);
+  const target = join(dir, "previous.bin");
+  const source = join(directory, "source.bin");
+  await writeFile(target, "original");
+  await writeFile(source, "");
+  const size = 256 * 1024 ** 2;
+  await truncate(source, size);
+  const cancel = new AbortController();
+  const staged = { id: crypto.randomUUID(), name: "source.bin", path: source, size, isImage: false };
+  const copying = withCommandSignal(cancel.signal, () => copyAttachmentIntoWorkspace("test", staged, target, async (_id, script, options) => {
+    const result = await runWorkspaceProcess(socket, { user: "agents-in-the-cloud", argv: ["sh", "-c", script] }, { stdin: options?.stdin, signal: commandSignal() });
+    return { ...result, stdout: result.stdout.toString(), stderr: result.stderr.toString(), durationMs: 0 };
+  }));
+  while (!(await readdir(dir)).some(name => name.startsWith(".attachment.") && Bun.file(join(dir, name)).size > 0)) {
+    await Promise.race([Bun.sleep(5), copying.then(() => { throw new Error("copy finished before cancellation"); })]);
+  }
+  cancel.abort(new Error("cancel copy"));
+  await expect(copying).rejects.toThrow("cancel copy");
+  expect(await readdir(dir)).toEqual(["previous.bin"]);
+  expect(await Bun.file(target).text()).toBe("original");
 });
 
 test("stats decode into kinds, with zero values restored", async () => {

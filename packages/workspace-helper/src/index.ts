@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { Client, credentials, Metadata, status, type ClientDuplexStream, type ClientWritableStream, type ServiceDefinition, type ServiceError } from "@grpc/grpc-js";
 import { fromJSON } from "@grpc/proto-loader";
 import { parse } from "protobufjs";
@@ -196,24 +197,27 @@ function receive<Request>(call: HelperCall<Request>, signal: AbortSignal | undef
 const encode = (data: string | Uint8Array) => data instanceof Uint8Array ? data : new TextEncoder().encode(data);
 const acknowledgement = (offsets: WorkspaceOutputOffsets): Acknowledge => ({ stdoutOffset: offsets.stdout, stderrOffset: offsets.stderr });
 
-/**
- * Starts a process in a workspace. `waitForReady` waits for a helper that is
- * still starting instead of failing at once; pair it with an abort signal.
- */
-export function startWorkspaceProcess(socketPath: string, start: WorkspaceExecStart, options: { signal?: AbortSignal; waitForReady?: boolean } = {}): WorkspaceProcess {
+function openExec(socketPath: string, start: WorkspaceExecStart, options: { signal?: AbortSignal; waitForReady?: boolean }) {
   options.signal?.throwIfAborted();
   const { terminal, stdin, user, ...rest } = start;
   if (terminal && stdin) throw new Error("A terminal always takes input; stdin must be unset with one");
   const call = openCall<ExecRequest>(socketPath, execMethod, options.waitForReady);
   const received = receive(call, options.signal);
   call.write({ start: { ...rest, user: users[user], ...terminal ? { terminal } : { pipes: { stdin: stdin ?? false } } } });
+  const exited = received.exited.then(exit => {
+    if ("unknown" in exit) throw new WorkspaceHelperError(status.INTERNAL, "The workspace helper lost track of a process it should have reaped");
+    return exit;
+  });
+  return { call, received, exited };
+}
+/**
+ * Starts a process in a workspace. `waitForReady` waits for a helper that is
+ * still starting instead of failing at once; pair it with an abort signal.
+ */
+export function startWorkspaceProcess(socketPath: string, start: WorkspaceExecStart, options: { signal?: AbortSignal; waitForReady?: boolean } = {}): WorkspaceProcess {
+  const { call, received, exited } = openExec(socketPath, start, options);
   return {
-    stdout: received.stdout,
-    stderr: received.stderr,
-    exited: received.exited.then((exit) => {
-      if ("unknown" in exit) throw new WorkspaceHelperError(status.INTERNAL, "The workspace helper lost track of a process it should have reaped");
-      return exit;
-    }),
+    stdout: received.stdout, stderr: received.stderr, exited,
     write(data) { received.send({ stdin: encode(data) }); },
     closeStdin() { received.send({ closeStdin: {} }); },
     signal(signal) { received.send({ signal: signals[signal] }); },
@@ -263,15 +267,42 @@ const stdinChunkBytes = 64 * 1024;
 
 export interface WorkspaceRunResult { exitCode: number; stdout: Buffer; stderr: Buffer }
 
-export async function runWorkspaceProcess(socketPath: string, start: Omit<WorkspaceExecStart, "stdin" | "terminal">, options: { stdin?: string | Uint8Array; signal?: AbortSignal; waitForReady?: boolean } = {}): Promise<WorkspaceRunResult> {
-  const process = startWorkspaceProcess(socketPath, { ...start, stdin: options.stdin !== undefined }, options);
-  if (options.stdin !== undefined) {
-    const input = options.stdin instanceof Uint8Array ? options.stdin : new TextEncoder().encode(options.stdin);
-    for (let offset = 0; offset < input.byteLength; offset += stdinChunkBytes) process.write(input.subarray(offset, offset + stdinChunkBytes));
-    process.closeStdin();
+export type WorkspaceStdin = string | Uint8Array | AsyncIterable<Uint8Array>;
+
+async function sendInput(call: HelperCall<ExecRequest>, input: WorkspaceStdin, stopped: AbortSignal) {
+  const iterator = input instanceof Object && Symbol.asyncIterator in input ? input[Symbol.asyncIterator]() : [encode(input)].values();
+  const close = async () => { try { await iterator.return?.(); } catch { return; } };
+  stopped.addEventListener("abort", close, { once: true });
+  try {
+    while (!stopped.aborted) {
+      const chunk = await iterator.next();
+      if (stopped.aborted) return;
+      if (chunk.done) { call.end(); return; }
+      for (let offset = 0; offset < chunk.value.length; offset += stdinChunkBytes) {
+        if (!call.write({ stdin: chunk.value.subarray(offset, offset + stdinChunkBytes) })) await once(call, "drain", { signal: stopped });
+      }
+    }
+  } catch (error) {
+    if (!stopped.aborted) { void close(); throw error; }
+  } finally {
+    stopped.removeEventListener("abort", close);
   }
-  const [stdout, stderr, exit] = await Promise.all([new Response(process.stdout).arrayBuffer(), new Response(process.stderr).arrayBuffer(), process.exited]);
-  return { exitCode: exitStatus(exit), stdout: Buffer.from(stdout), stderr: Buffer.from(stderr) };
+}
+
+export async function runWorkspaceProcess(socketPath: string, start: Omit<WorkspaceExecStart, "stdin" | "terminal">, options: { stdin?: WorkspaceStdin; signal?: AbortSignal; waitForReady?: boolean } = {}): Promise<WorkspaceRunResult> {
+  const { call, received, exited } = openExec(socketPath, { ...start, stdin: options.stdin !== undefined }, options);
+  const stopped = new AbortController();
+  try {
+    const [stdout, stderr, exit] = await Promise.all([
+      new Response(received.stdout).arrayBuffer(), new Response(received.stderr).arrayBuffer(),
+      exited.finally(() => stopped.abort()),
+      options.stdin === undefined ? undefined : Promise.race([sendInput(call, options.stdin, stopped.signal), exited]),
+    ]);
+    return { exitCode: exitStatus(exit), stdout: Buffer.from(stdout), stderr: Buffer.from(stderr) };
+  } catch (error) {
+    call.cancel();
+    throw error;
+  }
 }
 
 export interface WorkspaceFile {

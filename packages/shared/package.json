@@ -10,6 +10,7 @@
     "./desktop-frame-bridge": "./src/desktop-frame-bridge.ts",
     "./desktop-hotkeys": "./src/desktop-hotkeys.ts",
     "./theme": "./src/theme-setting.ts",
+    "./attachment-limits": "./src/attachment-limits.ts",
     "./file-metadata": "./src/file-metadata.ts",
     "./system-version": "./src/system-version.ts",
     "./publishing": "./src/publishing.ts",

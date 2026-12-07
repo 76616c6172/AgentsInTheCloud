@@ -14,6 +14,7 @@ import {
   StoppedWorkspaceError,
 } from "@agents-in-the-cloud/proxy-ingress/server";
 import { agentsInTheCloudName, type WorkspaceAppBackend, type WorkspaceAppRef, type WorkspaceServerAppResolver, type WorkspaceServerProvisioningHook, type WorkspaceServerSocketHandler, type WorkspaceServerSocketSession } from "@agents-in-the-cloud/shared";
+import { isLargeAttachmentUploadRequest, limitRequestBody, MAX_ATTACHMENT_REQUEST_BODY_BYTES } from "@agents-in-the-cloud/shared/attachment-limits";
 import { response, textResponse } from "@agents-in-the-cloud/shared/http";
 import { agentsInTheCloudThemes, readThemeSetting } from "@agents-in-the-cloud/shared/theme";
 import { prepareWorkspaceRuntime, createWorkspace, ensureWorkspaceStarted, deleteWorkspace, ensureHostInotifyLimit, isWorkspaceRunning, listWorkspaces, resolveWorkspace, stopWorkspaceContainer, setWorkspaceParked, workspaceImageOutdated, workspacePortBackend, workspaceSetupProvisioningHook } from "@agents-in-the-cloud/workspace";
@@ -194,7 +195,7 @@ async function serveStatic(pathname: string, request: Request): Promise<Response
 
 async function compressDynamicResponse(request: Request, response: Response): Promise<Response> {
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
-  if (contentType.startsWith("text/event-stream")) return response;
+  if (contentType.startsWith("text/event-stream") || response.headers.get("cache-control")?.split(",").some(value => value.trim() === "no-transform")) return response;
   const compressible = contentType.startsWith("text/") || contentType.includes("json") || contentType.includes("javascript") || contentType.includes("xml");
   if (request.method === "HEAD" || !response.body || !compressible || response.headers.has("content-encoding")) return response;
   const headers = new Headers(response.headers);
@@ -270,39 +271,42 @@ await workspaceIngress.initialize();
 const server = Bun.serve<SocketData>({
   hostname,
   port: requestedPort,
+  maxRequestBodySize: MAX_ATTACHMENT_REQUEST_BODY_BYTES,
   // Keep long-lived upgraded sockets and slow workspace app proxy requests
   // alive well beyond Bun's short default idle timeout.
   idleTimeout: 255,
-  async fetch(request, server) {
-    const url = new URL(request.url);
-    const mcpResponse = await handleAgentMcpRequest(request);
-    if (mcpResponse) return mcpResponse;
+  async fetch(incoming, server) {
+    const url = new URL(incoming.url);
+    return limitRequestBody(incoming, isLargeAttachmentUploadRequest(incoming.method, url.pathname), async request => {
+      const mcpResponse = await handleAgentMcpRequest(request);
+      if (mcpResponse) return mcpResponse;
 
-    const originRejection = managementOriginRejection(request, server.requestIP(request)?.address);
-    if (originRejection) return originRejection;
+      const originRejection = managementOriginRejection(request, server.requestIP(incoming)?.address);
+      if (originRejection) return originRejection;
 
-    const canonical = await handleCanonicalWorkspaceRequest(request, workspaceIngress);
-    if (canonical) return canonical;
+      const canonical = await handleCanonicalWorkspaceRequest(request, workspaceIngress);
+      if (canonical) return canonical;
 
-    if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
-      const socketData = await validateSocket(request, url);
-      if (!socketData) return textResponse("not found", { status: 404 });
-      if (server.upgrade(request, { data: socketData })) return undefined;
-      return textResponse("websocket upgrade failed", { status: 400 });
-    }
+      if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
+        const socketData = await validateSocket(request, url);
+        if (!socketData) return textResponse("not found", { status: 404 });
+        if (server.upgrade(incoming, { data: socketData })) return undefined;
+        return textResponse("websocket upgrade failed", { status: 400 });
+      }
 
-    if (url.pathname === "/debug/connections" && request.method === "GET") {
-      return new Response(JSON.stringify({ cable: cableServer.stats(), ingress: workspaceIngress.inspect() }, null, 2), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-    }
+      if (url.pathname === "/debug/connections" && request.method === "GET") {
+        return new Response(JSON.stringify({ cable: cableServer.stats(), ingress: workspaceIngress.inspect() }, null, 2), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+      }
 
-    if (devReloadFile && url.pathname === "/__agents-in-the-cloud_dev_reload" && request.method === "GET") {
-      return new Response(Bun.file(devReloadFile), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-    }
+      if (devReloadFile && url.pathname === "/__agents-in-the-cloud_dev_reload" && request.method === "GET") {
+        return new Response(Bun.file(devReloadFile), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+      }
 
-    const staticResponse = await serveStatic(url.pathname, request);
-    if (staticResponse) return staticResponse;
+      const staticResponse = await serveStatic(url.pathname, request);
+      if (staticResponse) return staticResponse;
 
-    return await compressDynamicResponse(request, await app.fetch(request));
+      return await compressDynamicResponse(request, await app.fetch(request));
+    });
   },
   websocket: {
     perMessageDeflate: true,
