@@ -54,7 +54,7 @@ describe("workspace deletion", () => {
     let assessment = blocked("first");
     let inspections = 0;
     const { registry, deletion, destroyed, removed } = await setup({ inspect: async () => { inspections++; return assessment; } });
-    expect(await deletion.request("workspace")).toEqual({ deleted: false, blocked: true, details: { file: "first" } });
+    expect(await deletion.request("workspace")).toEqual({ deleted: false, blocked: true, fingerprint: "first", details: { file: "first" } });
     expect(registry.get("workspace")?.requestingAttention).toBe(true);
     await deletion.request("workspace");
     expect(inspections).toBe(1);
@@ -62,7 +62,7 @@ describe("workspace deletion", () => {
     expect(inspections).toBe(1);
 
     assessment = blocked("second");
-    expect(await deletion.request("workspace", { fingerprint: "first" })).toEqual({ deleted: false, blocked: true, details: { file: "second" } });
+    expect(await deletion.request("workspace", { fingerprint: "first" })).toEqual({ deleted: false, blocked: true, fingerprint: "second", details: { file: "second" } });
     expect(destroyed).toEqual([]);
     expect(deletion.evidence("workspace")).toEqual({ file: "second" });
     expect(await deletion.request("workspace", { fingerprint: "second" })).toEqual({ deleted: true, blocked: false });
@@ -87,7 +87,7 @@ describe("workspace deletion", () => {
       if (fail) throw new Error("cannot inspect");
       return blocked("current");
     } });
-    expect(await deletion.request("workspace")).toEqual({ deleted: false, blocked: false });
+    expect(await deletion.request("workspace")).toEqual({ deleted: false, blocked: false, error: "cannot inspect" });
     expect(states.at(-1)).toEqual({ status: "failed", operation: "checking", error: "cannot inspect" });
     fail = false;
     await deletion.request("workspace");

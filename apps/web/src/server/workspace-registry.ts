@@ -152,7 +152,7 @@ export function createWorkspaceRegistry(options: WorkspaceRegistryOptions = {}):
     return [...visibility.values()].some((value) => value.workspaceId === id && (surfaceKey === undefined || value.surfaceKeys.includes(surfaceKey)));
   }
   function unpark(entry: WorkspaceEntry): void {
-    if (!entry.parked) return;
+    if (!entry.parked || entry.phase.kind === "deletingPhase") return;
     entry.parked = false;
     callbacks.parkedChanged?.(entry);
   }

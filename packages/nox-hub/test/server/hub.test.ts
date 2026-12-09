@@ -1,9 +1,8 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT, dummyToolApi } from "../support/tool-call.ts";
 import {
   clearAgentTypeControls,
   listWorkspaceControlledAgents,
@@ -22,6 +21,7 @@ import {
   selectHubThinkingLevel,
   type HubContainerBackend,
   type HubHostBridge,
+  type HubWorkspaceDeleteResult,
   type HubWorkspaceSummary,
 } from "../../src/server/index.ts";
 
@@ -30,9 +30,6 @@ afterEach(async () => {
   clearAgentTypeControls();
   for (const close of cleanup.splice(0).reverse()) await close();
 });
-
-// SAFETY: Hub tool unit tests do not access ToolExecutionApi members.
-const dummyToolApi = {} as ToolExecutionApi;
 
 function fakeHostBridge() {
   const created: Array<Parameters<HubHostBridge["createWorkspace"]>[0]> = [];
@@ -113,6 +110,7 @@ function fakeHostBridge() {
       workspaces.push(summary);
       return { id, title: summary.title, url: summary.url, agentTypeId: options.agentTypeId ?? "pi", state: "provisioning" };
     },
+    deleteWorkspace: mock(async () => ({ status: "scheduled" as const })),
     async parkWorkspace(id, parked) {
       const ws = workspaces.find((item) => item.id === id)!;
       ws.parked = parked;
@@ -262,6 +260,36 @@ describe("Transcript summary and Hub tools", () => {
     expect(readPayload.transcript).toContain("Fixed the race condition");
   });
 
+  test.each([
+    { args: { force: true }, result: { status: "scheduled" } },
+    {
+      args: {},
+      result: {
+        status: "blocked",
+        fingerprint: "review-1",
+        details: {
+          repositories: [{ relativePath: "", uncommitted: [{ path: "notes.txt" }], unpushedCommits: [{ subject: "Local fix" }] }],
+          comments: [{ id: "uncopied" }],
+        },
+      },
+    },
+    { args: { fingerprint: "review-1" }, result: { status: "failed", error: "Could not inspect Git" } },
+    { args: { force: true, fingerprint: "old" }, result: { status: "conflict", reason: "stale_fingerprint" } },
+    { args: { force: true }, result: { status: "conflict", reason: "already_deleting" } },
+  ] satisfies { args: { force?: boolean; fingerprint?: string }; result: HubWorkspaceDeleteResult }[])(
+    "delete_workspace forwards $args and returns $result.status", async ({ args, result }) => {
+      const { host } = fakeHostBridge();
+      host.deleteWorkspace = mock(async () => result);
+      const tool = createHubTools({ getHost: () => host }).find(tool => tool.name === "delete_workspace")!;
+      const input = { workspace_id: "ws-1", ...args };
+      const { output } = await tool.execute(input, dummyToolApi, BACKGROUND_CONTEXT);
+      const part = output?.[0];
+      if (part?.type !== "text") throw new Error("Expected a deletion result");
+      expect(JSON.parse(part.text)).toEqual({ workspace_id: "ws-1", ...result });
+      expect(host.deleteWorkspace).toHaveBeenCalledWith("ws-1", { force: args.force ?? false, fingerprint: args.fingerprint });
+    },
+  );
+
   test("project-scoped Hub tools filter queries, assign created workspaces, and block out-of-scope access", async () => {
     const { host, created } = fakeHostBridge();
     const tools = new Map(createHubTools({
@@ -281,6 +309,10 @@ describe("Transcript summary and Hub tools", () => {
     );
     expect(created[0]?.projectId).toBe("proj-alpha");
 
+    await expect(
+      tools.get("delete_workspace")!.execute({ workspace_id: "ws-other", force: true }, dummyToolApi, BACKGROUND_CONTEXT),
+    ).rejects.toThrow("outside this Hub thread's scoped project");
+    expect(host.deleteWorkspace).not.toHaveBeenCalled();
     await expect(
       tools.get("read_workspace")!.execute({ workspace_id: "ws-other" }, dummyToolApi, BACKGROUND_CONTEXT),
     ).rejects.toThrow("outside this Hub thread's scoped project");
@@ -331,18 +363,47 @@ describe("HubContainerPool warm-spare lifecycle", () => {
 });
 
 describe("HubRuntime durable thread persistence", () => {
-  test("creates, renames, scopes to project, persists across restart, and deletes threads", async () => {
+  async function runtimeFixture() {
     const dir = await mkdtemp(join(tmpdir(), "nox-hub-test-"));
     cleanup.push(() => rm(dir, { recursive: true, force: true }));
     const { host } = fakeHostBridge();
-    const fakePool = new HubContainerPool(dir, {
-      async createContainer() {},
-      async ensureRunning() {},
-      async isRunning() { return true; },
-      async deleteContainer() {},
-    }, 0);
+    return async () => {
+      const containerPool = new HubContainerPool(dir, {
+        async createContainer() {},
+        async ensureRunning() {},
+        async isRunning() { return true; },
+        async deleteContainer() {},
+      }, 0);
+      const runtime = await HubRuntime.open({ dataDir: dir, getHost: () => host, containerPool, warmSpare: false });
+      cleanup.push(() => runtime.dispose());
+      return runtime;
+    };
+  }
 
-    const runtime1 = await HubRuntime.open({ dataDir: dir, getHost: () => host, containerPool: fakePool, warmSpare: false });
+  test("prunes a deleted worker from every thread once and persists the remaining IDs", async () => {
+    const openRuntime = await runtimeFixture();
+    const runtime = await openRuntime();
+    for (const title of ["First", "Second", "Unrelated"]) {
+      const { threadId } = await runtime.createThread({ title });
+      const { durableId } = await runtime["requireRecord"](threadId);
+      await runtime["recordLaunchedWorkspace"](`keep-${title}`, durableId);
+      if (title !== "Unrelated") await runtime["recordLaunchedWorkspace"]("gone", durableId);
+    }
+    const refresh = mock(() => {});
+    runtime.subscribeStatus(refresh);
+    await runtime.pruneDeletedWorkspace("gone");
+    await runtime.pruneDeletedWorkspace("gone");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await runtime.dispose();
+
+    const restored = await (await openRuntime()).listThreads();
+    expect(restored).toHaveLength(3);
+    for (const thread of restored) expect(thread.launchedWorkspaceIds).toEqual([`keep-${thread.title}`]);
+  });
+
+  test("creates, renames, scopes to project, persists across restart, and deletes threads", async () => {
+    const openRuntime = await runtimeFixture();
+    const runtime1 = await openRuntime();
     const t1 = await runtime1.createThread({ title: "Orbital plan", projectId: "proj-alpha" });
     expect(t1.projectId).toBe("proj-alpha");
     const t2 = await runtime1.createThread();
@@ -351,8 +412,7 @@ describe("HubRuntime durable thread persistence", () => {
     expect((await runtime1.listThreads()).map((t) => t.title).sort()).toEqual(["Orbital plan", "Parallel CI triage"]);
     await runtime1.dispose();
 
-    const runtime2 = await HubRuntime.open({ dataDir: dir, getHost: () => host, containerPool: fakePool, warmSpare: false });
-    cleanup.push(() => runtime2.dispose());
+    const runtime2 = await openRuntime();
     const restored = await runtime2.listThreads();
     expect(restored.map((t) => t.title).sort()).toEqual(["Orbital plan", "Parallel CI triage"]);
     expect(restored.find((t) => t.threadId === t1.threadId)?.projectId).toBe("proj-alpha");

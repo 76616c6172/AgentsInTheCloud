@@ -25,11 +25,13 @@ import {
 } from "@agents-in-the-cloud/nox-projects/server";
 import type { WorkspaceInitInstruction } from "@agents-in-the-cloud/workspace";
 import { isGitWorkspaceTemplateInit, listWorkspaceTemplates, workspaceInitFromTemplate, workspaceTemplateIdFromInit, type WorkspaceTemplateSummary } from "@agents-in-the-cloud/workspace-templates";
+import { WorkspaceDeletionConflict, type createWorkspaceDeletion } from "./workspace-deletion.ts";
 import type { WorkspaceEntry, WorkspaceRegistry } from "./workspace-registry.ts";
 
 export interface NoxHubBridgeDependencies {
   readonly events?: AgentsInTheCloudEventBus;
   readonly registry: WorkspaceRegistry;
+  readonly requestWorkspaceDeletion: ReturnType<typeof createWorkspaceDeletion>["request"];
   createWorkspace(command: { init?: WorkspaceInitInstruction; agent?: JsonObject; title?: string }): Promise<{ id: string }>;
   parkWorkspace(workspaceId: string, parked: boolean): Promise<void>;
   resolveTemplate(reference: string): Promise<WorkspaceTemplateSummary>;
@@ -185,6 +187,18 @@ export function createNoxHubBridge(deps: NoxHubBridgeDependencies): HubHostBridg
     async parkWorkspace(workspaceId: string, parked: boolean): Promise<HubWorkspaceSummary> {
       await deps.parkWorkspace(workspaceId, parked);
       return await this.getWorkspace(workspaceId);
+    },
+
+    async deleteWorkspace(workspaceId, options) {
+      try {
+        const result = await deps.requestWorkspaceDeletion(workspaceId, options);
+        if (result.deleted) return { status: "scheduled" };
+        if (result.blocked) return { status: "blocked", fingerprint: result.fingerprint, details: result.details };
+        return { status: "failed", error: `Safety review failed: ${result.error}. Retry the review or use force: true to discard this thread without checking it.` };
+      } catch (error) {
+        if (error instanceof WorkspaceDeletionConflict) return { status: "conflict", reason: error.reason };
+        throw error;
+      }
     },
 
     async listAgents(workspaceId: string) {

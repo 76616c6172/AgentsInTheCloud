@@ -7,6 +7,7 @@ import {
   isJsonObject,
   readJsonObject,
   requestAcceptsJson,
+  withCommandSignal,
   type AgentsInTheCloudEventBus,
   type JsonObject,
   type JsonValue,
@@ -46,7 +47,7 @@ import {
   type WorkspaceAgentPane,
   type WorkspaceWorkViewPresentation
 } from "@agents-in-the-cloud/shared";
-import { createWorkspacePresentationStore, createWorkspaceProvisioning, generateWorkspaceId, listWorkspaces, setWorkspaceParked, setWorkspaceTitle, type WorkspaceCreationContext, type WorkspaceInitInstruction, type WorkspaceProvisioning, type WorkspaceProvisionRun, type WorkspaceWorkViewReference, type WorkspaceWorkViewState } from "@agents-in-the-cloud/workspace";
+import { createWorkspacePresentationStore, createWorkspaceProvisioning, ensureWorkspaceStarted, generateWorkspaceId, listWorkspaces, setWorkspaceParked, setWorkspaceTitle, stopWorkspaceContainer, type WorkspaceCreationContext, type WorkspaceInitInstruction, type WorkspaceProvisioning, type WorkspaceProvisionRun, type WorkspaceWorkViewReference, type WorkspaceWorkViewState } from "@agents-in-the-cloud/workspace";
 import { renderWorkspaceLaunchPrompt, renderWorkspaceProvisioning } from "@agents-in-the-cloud/workspace/server/provisioning";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -86,6 +87,7 @@ export interface WebAppDeps {
   devReload?: boolean;
   provisionWorkspace(id: string, options: { init?: WorkspaceInitInstruction; context?: WorkspaceCreationContext; run: WorkspaceProvisionRun }): Promise<void>;
   deletionReview?: WorkspaceDeletionReview;
+  reviewRuntime?: { start(id: string): Promise<string | void>; stop(id: string): Promise<void> };
   destroyWorkspace(id: string): Promise<void>;
   persistWorkspaceParked?(id: string, parked: boolean): Promise<void>;
   logError?(message: string): void;
@@ -111,6 +113,10 @@ function selectWorkspaceTurboStream(workspaceId: string): string {
   return `<turbo-stream action="select-workspace" target="workspace_detail" data-workspace-id="${escapeHtml(workspaceId)}"></turbo-stream>`;
 }
 
+function hasWorkspaceMount(entry: WorkspaceEntry): boolean {
+  return !entry.parked || entry.phase.kind === "deletingPhase";
+}
+
 export function createWebApp(deps: WebAppDeps): WebApp {
   const { registry } = deps;
   const workspaceModules = deps.workspaceModules ?? defaultWorkspaceModules;
@@ -120,10 +126,30 @@ export function createWebApp(deps: WebAppDeps): WebApp {
   const moduleDeletionReviews = workspaceModules.flatMap((module) => module.deletionReview ? [module.deletionReview] : []);
   if (!deps.deletionReview && moduleDeletionReviews.length !== 1) throw new Error(`Expected one deletion safety contribution, found ${moduleDeletionReviews.length}`);
   const deletionReview = deps.deletionReview ?? moduleDeletionReviews[0]!;
+  const serializePresentationMutation = createKeyedOperationQueue();
+  const reviewRuntime = deps.reviewRuntime ?? { start: ensureWorkspaceStarted, stop: stopWorkspaceContainer };
+
+  async function stopReviewRuntime(id: string): Promise<void> {
+    await withCommandSignal(AbortSignal.timeout(60_000), () => reviewRuntime.stop(id));
+  }
+
+  function withReviewRuntime<T>(id: string, status: "checking" | "blocked", read: () => Promise<T>): Promise<T> {
+    return serializePresentationMutation(id, async () => {
+      const entry = requireWorkspace(id);
+      if (entry.phase.deletion?.status !== status) throw new AgentsInTheCloudCoreError("workspace_not_ready", "Deletion review is no longer current");
+      if (!entry.parked) return read();
+      try {
+        await reviewRuntime.start(id);
+        return await read();
+      } finally {
+        await stopReviewRuntime(id);
+      }
+    });
+  }
   const deletion = createWorkspaceDeletion({
     registry,
-    inspect: (id) => deletionReview.inspect(id),
-    destroy: deps.destroyWorkspace,
+    inspect: id => withReviewRuntime(id, "checking", () => deletionReview.inspect(id)),
+    destroy: id => serializePresentationMutation(id, () => deps.destroyWorkspace(id)),
     cancelPreparation: (id) => provisioning.cancel(id),
     changed: invalidatePresentation,
   });
@@ -132,7 +158,6 @@ export function createWebApp(deps: WebAppDeps): WebApp {
   const presentationStore = createWorkspacePresentationStore({
     workViewContributions: workViewAdapters,
   });
-  const serializePresentationMutation = createKeyedOperationQueue();
 
   const workPresentationIntents = new Map<string, { key: string; revision: string }>();
   type SurfaceState = { kind: "workspace"; presentation: FixedWorkspacePresentation }
@@ -373,7 +398,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
         id: entry.id,
         title: workspaceTitle(entry),
         active: entry.id === activeWorkspaceId,
-        parked: entry.parked,
+        parked: !hasWorkspaceMount(entry),
         workspaceTemplate,
         projectId,
         phase: entry.phase,
@@ -393,10 +418,10 @@ export function createWebApp(deps: WebAppDeps): WebApp {
   function workspaceParentHubFor(workspaceId: string): WorkspaceParentHub | undefined {
     const hubThreads = currentHubSidebarThreads();
     if (!hubThreads.length) return undefined;
-    const active = registry.list().filter((entry) => !entry.parked).map((entry) => ({
+    const active = registry.list().filter(hasWorkspaceMount).map((entry) => ({
       id: entry.id,
       title: workspaceTitle(entry),
-      parked: entry.parked,
+      parked: false,
       busy: entry.phase.busy,
       requestingAttention: entry.requestingAttention,
       attentionAt: entry.attentionAt,
@@ -578,7 +603,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
   function workspaceMounts(selectedId?: string): string {
     // Mounts are invisible siblings, not the sorted workspace list. Keep their DOM order stable
     // when attention clears and the list reorders; moving a permanent mount disconnects it.
-    return registry.list().filter(entry => !entry.parked).sort((a, b) => a.id.localeCompare(b.id)).map(entry => `<div id="${workspaceMountId(entry.id)}" class="workspace-detail-mount${entry.id === selectedId ? " visible" : ""}" data-turbo-permanent data-workspace-selection-target="mount" data-workspace-id="${escapeHtml(entry.id)}" data-controller="live-surface" data-live-surface-workspace-value="${escapeHtml(entry.id)}" data-live-surface-kind-value="workspace" data-live-surface-eager-value="${entry.id === selectedId}"></div>`).join("");
+    return registry.list().filter(hasWorkspaceMount).sort((a, b) => a.id.localeCompare(b.id)).map(entry => `<div id="${workspaceMountId(entry.id)}" class="workspace-detail-mount${entry.id === selectedId ? " visible" : ""}" data-turbo-permanent data-workspace-selection-target="mount" data-workspace-id="${escapeHtml(entry.id)}" data-controller="live-surface" data-live-surface-workspace-value="${escapeHtml(entry.id)}" data-live-surface-kind-value="workspace" data-live-surface-eager-value="${entry.id === selectedId}"></div>`).join("");
   }
 
   async function workspaceDetailHostHtml(pane: WorkspacePanePresentation, selectedId?: string, initialSelection?: InitialWorkspaceSelection): Promise<string> {
@@ -647,7 +672,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
   }
 
   async function homePage(): Promise<Response> {
-    const selected = registry.list().find((entry) => !entry.parked);
+    const selected = registry.list().find(hasWorkspaceMount);
     return response(layout(await renderWorkspaceShell(selected?.id)));
   }
 
@@ -665,7 +690,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
   }
 
   async function surfacePage(surface: ShellSurface): Promise<Response> {
-    const selected = registry.list().find((entry) => !entry.parked);
+    const selected = registry.list().find(hasWorkspaceMount);
     return response(layout(await renderWorkspaceShell(selected?.id, surface)));
   }
 
@@ -725,7 +750,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
   async function workspacePage(id: string, request: Request): Promise<Response> {
     if (requestAcceptsJson(request)) return await workspaceJson(id);
     const entry = requireWorkspace(id);
-    if (entry.parked) return Response.redirect(new URL("/", request.url).toString(), 302);
+    if (!hasWorkspaceMount(entry)) return Response.redirect(new URL("/", request.url).toString(), 302);
     const params = new URL(request.url).searchParams;
     return response(layout(await renderWorkspaceShell(id, undefined, { agent: params.get("agent") ?? undefined, workView: params.get("workView") ?? undefined })));
   }
@@ -964,8 +989,14 @@ export function createWebApp(deps: WebAppDeps): WebApp {
     return turboStreamResponse("");
   }
 
-  function cancelWorkspaceDeletionEndpoint(id: string, request: Request): Response {
-    if (!deletion.cancel(id)) return turboStreamResponse("", { status: 409 });
+  async function cancelWorkspaceDeletionEndpoint(id: string, request: Request): Promise<Response> {
+    const cancelled = await serializePresentationMutation(id, async () => {
+      const entry = requireWorkspace(id);
+      const status = entry.phase.deletion?.status;
+      if (entry.parked && (status === "failed" || status === "blocked")) await stopReviewRuntime(id);
+      return deletion.cancel(id);
+    });
+    if (!cancelled) return turboStreamResponse("", { status: 409 });
     return requestAcceptsJson(request) ? jsonResponse({ cancelled: true }) : turboStreamResponse("");
   }
 
@@ -984,6 +1015,19 @@ export function createWebApp(deps: WebAppDeps): WebApp {
     return turboStreamResponse("");
   }
 
+  async function updateWorkspaceParked(entry: WorkspaceEntry, parked: boolean): Promise<void> {
+    if (entry.parked === parked) return;
+    if (parked) parking.add(entry.id);
+    try {
+      await persistWorkspaceParked(entry.id, parked);
+    } finally {
+      parking.delete(entry.id);
+    }
+    suppressParkedStateCallbacks = true;
+    registry.setParked(entry.id, parked);
+    suppressParkedStateCallbacks = false;
+  }
+
   async function requestWorkspaceParkedState(id: string, parked: boolean, force = false): Promise<
     { kind: "confirmation"; workViews: WorkspaceWorkViewState[] } | { kind: "updated"; stream: string }
   > {
@@ -993,17 +1037,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
       const affected = parked ? (await workspacePresentationBundle(id)).storedWorkViews.filter(({ reference }) => reference.type === "terminal" || reference.type === "vscode") : [];
       if (affected.length && !force) return { kind: "confirmation", workViews: affected };
       for (const { reference } of affected) await closeWorkView(id, reference);
-      if (entry.parked !== parked) {
-        if (parked) parking.add(id);
-        try {
-          await persistWorkspaceParked(id, parked);
-        } finally {
-          parking.delete(id);
-        }
-        suppressParkedStateCallbacks = true;
-        registry.setParked(id, parked);
-        suppressParkedStateCallbacks = false;
-      }
+      await updateWorkspaceParked(entry, parked);
       const parkConfirmationDismissal = parked ? dismissWorkspaceParkConfirmationTurboStream(id) : "";
       const stream = `${parkConfirmationDismissal}`;
       invalidatePresentation();
@@ -1279,6 +1313,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
     for (const moduleRoute of workspaceModuleRoutes()) {
       const moduleResponse = await moduleRoute.handle(request, url, {
         events: deps.events,
+        readDeletionEvidence: (id, read) => withReviewRuntime(id, "blocked", read),
         renderPage: (body) => response(layout(body)),
         renderModalPage: (dialogHtml) => surfacePage({ kind: "module-modal", dialogHtml }),
         openWorkView: (workspaceId, reference, options) => openWorkspaceModuleWorkView(workspaceId, reference, request, options),
@@ -1369,6 +1404,7 @@ export function createWebApp(deps: WebAppDeps): WebApp {
   configureHubHost(createNoxHubBridge({
     events: deps.events,
     registry,
+    requestWorkspaceDeletion: deletion.request,
     createWorkspace: (command) => createWorkspaceFromCommand(command),
     parkWorkspace: async (workspaceId, parked) => { await requestWorkspaceParkedState(workspaceId, parked, true); },
     resolveTemplate: (reference) => workspaceTemplateRoutes.byReference(reference),

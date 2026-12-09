@@ -128,7 +128,7 @@ describe("workspace lifecycle", () => {
     expect(registry.get(id)?.requestingAttention).toBe(true);
   });
 
-  test("failed workspaces bypass deletion review", async () => {
+  test("failed workspaces require review unless deletion is forced", async () => {
     const destroyed: string[] = [];
     const inspected: string[] = [];
     const { app, registry } = createTestApp({
@@ -139,11 +139,16 @@ describe("workspace lifecycle", () => {
     registry.add("abc", "A");
     registry.setProvisioningState("abc", "failed", "docker exploded");
 
-    const response = await app.fetch(post("/workspaces/abc/delete"));
-    while (registry.get("abc")) await Bun.sleep(1);
+    await app.fetch(post("/workspaces/abc/delete"));
+    expect(registry.get("abc")?.phase.deletion?.status).toBe("blocked");
+    expect(destroyed).toEqual([]);
+    await app.fetch(post("/workspaces/abc/delete/cancel"));
+    expect(registry.get("abc")?.phase).toMatchObject({ kind: "provisioningPhase", status: "failed", error: "docker exploded" });
 
+    const response = await app.fetch(post("/workspaces/abc/delete?force=1"));
+    while (registry.get("abc")) await Bun.sleep(1);
     expect(response.status).toBe(200);
-    expect(inspected).toEqual([]);
+    expect(inspected).toEqual(["abc"]);
     expect(destroyed).toEqual(["abc"]);
   });
 
