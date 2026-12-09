@@ -10,6 +10,7 @@ const stringFieldSchema = Type.String({ minLength: 1 });
 const argsRecordSchema = Type.Record(Type.String(), Type.Unknown());
 const waitArgsSchema = Type.Object({ workspace_ids: Type.Array(Type.String()) });
 const parkArgsSchema = Type.Object({ parked: Type.Boolean() });
+const deleteArgsSchema = Type.Object({ force: Type.Optional(Type.Boolean()), fingerprint: Type.Optional(Type.String()) });
 
 const workspaceItemSchema = Type.Object({
   id: Type.Optional(Type.String()),
@@ -69,6 +70,25 @@ const waitResultSchema = Type.Object({
   workspaces: Type.Array(workspaceItemSchema),
 });
 
+const deleteResultSchema = Type.Intersect([
+  Type.Object({ workspace_id: Type.String() }),
+  Type.Union([
+    Type.Object({ status: Type.Literal("scheduled") }),
+    Type.Object({ status: Type.Literal("blocked"), fingerprint: Type.String(), details: Type.Unknown() }),
+    Type.Object({ status: Type.Literal("failed"), error: Type.String() }),
+    Type.Object({ status: Type.Literal("conflict"), reason: Type.Union([Type.Literal("already_deleting"), Type.Literal("stale_fingerprint")]) }),
+  ]),
+]);
+
+const deleteEvidenceSchema = Type.Object({
+  repositories: Type.Array(Type.Object({
+    relativePath: Type.String(),
+    uncommitted: Type.Array(Type.Unknown()),
+    unpushedCommits: Type.Array(Type.Unknown()),
+  })),
+  comments: Type.Optional(Type.Array(Type.Unknown())),
+});
+
 function stringArg(tool: ToolView, key: string): string | undefined {
   if (!Value.Check(argsRecordSchema, tool.args)) return undefined;
   const value = tool.args[key];
@@ -92,6 +112,35 @@ function workspaceActionLink(workspaceId: string, label = "Open thread"): string
     content: { kind: "caption", caption: label },
     attributesHtml: `data-action="click->nox-hub#openWorkspace" data-nox-hub-workspace-id-param="${escapeHtml(workspaceId)}"`,
   });
+}
+
+function deletionResultRows(result: Static<typeof deleteResultSchema>) {
+  switch (result.status) {
+    case "scheduled": return [{ label: "Status", html: "Deletion scheduled." }];
+    case "failed": return [{ label: "Error", html: escapeHtml(result.error) }];
+    case "conflict": return [{
+      label: "Conflict",
+      html: result.reason === "already_deleting" ? "Deletion is already in progress." : "The review fingerprint is no longer current.",
+    }];
+    case "blocked": {
+      const rows = [{ label: "Status", html: "Deletion blocked. Review what would be lost." }];
+      if (Value.Check(deleteEvidenceSchema, result.details)) {
+        for (const repo of result.details.repositories) {
+          const files = repo.uncommitted.length;
+          const commits = repo.unpushedCommits.length;
+          const warnings = [
+            files && `${files} uncommitted file${files === 1 ? "" : "s"}`,
+            commits && `${commits} unpushed commit${commits === 1 ? "" : "s"}`,
+          ].filter(Boolean).join(" · ");
+          rows.push({ label: repo.relativePath || "Root repository", html: warnings });
+        }
+        const comments = result.details.comments?.length;
+        if (comments) rows.push({ label: "Review", html: `${comments} uncopied comment${comments === 1 ? "" : "s"}` });
+      }
+      rows.push({ label: "Fingerprint", html: `<code>${escapeHtml(result.fingerprint)}</code>` });
+      return rows;
+    }
+  }
 }
 
 export const hubToolPresentations: ReadonlyMap<string, AgentToolPresentation> = new Map([
@@ -258,6 +307,24 @@ export const hubToolPresentations: ReadonlyMap<string, AgentToolPresentation> = 
     detail(_ctx, tool) {
       const id = stringArg(tool, "workspace_id");
       return id ? `<div class="nox-hub-tool-actions">${workspaceActionLink(id)}</div>` : undefined;
+    },
+  }],
+  ["delete_workspace", {
+    summary(tool) {
+      const args = Value.Check(deleteArgsSchema, tool.args) ? tool.args : undefined;
+      const action = args?.fingerprint !== undefined ? "Confirm delete" : args?.force ? "Force delete" : "Delete";
+      const result = parseResult(tool, deleteResultSchema);
+      const id = result?.workspace_id ?? stringArg(tool, "workspace_id") ?? "thread";
+      return `${action} ${id}${result ? ` · ${result.status}` : ""}`;
+    },
+    detail(_ctx, tool) {
+      const result = parseResult(tool, deleteResultSchema);
+      if (!result) {
+        return tool.status === "running" || tool.status === "streaming"
+          ? `<p class="nox-hub-tool-empty">Waiting for the deletion result…</p>` : undefined;
+      }
+      const details = detailTableHtml(deletionResultRows(result));
+      return result.status === "scheduled" ? details : `${details}<div class="nox-hub-tool-actions">${workspaceActionLink(result.workspace_id)}</div>`;
     },
   }],
 ]);

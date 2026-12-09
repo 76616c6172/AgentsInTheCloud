@@ -21,8 +21,10 @@ import {
   selectHubThinkingLevel,
   type HubContainerBackend,
   type HubHostBridge,
+  type HubWorkspaceDeleteResult,
   type HubWorkspaceSummary,
 } from "../../src/server/index.ts";
+import { hubToolPresentations } from "../../src/server/tool-presentation.ts";
 
 const cleanup: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -258,6 +260,46 @@ describe("Transcript summary and Hub tools", () => {
     const readPayload = JSON.parse(firstReadPart?.type === "text" ? firstReadPart.text : "{}");
     expect(readPayload.transcript).toContain("Fixed the race condition");
   });
+
+  test("delete_workspace names the target while the safety review is pending", () => {
+    const presentation = hubToolPresentations.get("delete_workspace")!;
+    expect(presentation.summary({ name: "delete_workspace", callId: "c1", args: { workspace_id: "ws-1" }, status: "running" })).toBe("Delete ws-1");
+  });
+
+  test.each([
+    { args: { force: true }, result: { status: "scheduled" }, summary: "Force delete ws-1 · scheduled" },
+    {
+      args: {},
+      result: {
+        status: "blocked",
+        fingerprint: "review-1",
+        details: {
+          repositories: [{ relativePath: "", uncommitted: [{ path: "notes.txt" }], unpushedCommits: [{ subject: "Local fix" }] }],
+          comments: [{ id: "uncopied" }],
+        },
+      },
+      summary: "Delete ws-1 · blocked",
+    },
+    { args: { fingerprint: "review-1" }, result: { status: "failed", error: "Could not inspect Git" }, summary: "Confirm delete ws-1 · failed" },
+    { args: { force: true, fingerprint: "old" }, result: { status: "conflict", reason: "stale_fingerprint" }, summary: "Confirm delete ws-1 · conflict" },
+    { args: { force: true }, result: { status: "conflict", reason: "already_deleting" }, summary: "Force delete ws-1 · conflict" },
+  ] satisfies { args: { force?: boolean; fingerprint?: string }; result: HubWorkspaceDeleteResult; summary: string }[])(
+    "delete_workspace reports $summary and preserves the review result", async ({ args, result, summary }) => {
+      const { host } = fakeHostBridge();
+      host.deleteWorkspace = mock(async () => result);
+      const tool = createHubTools({ getHost: () => host }).find(tool => tool.name === "delete_workspace")!;
+      const input = { workspace_id: "ws-1", ...args };
+      const { output } = await tool.execute(input, dummyToolApi, BACKGROUND_CONTEXT);
+      const part = output?.[0];
+      if (part?.type !== "text") throw new Error("Expected a deletion result");
+      expect(JSON.parse(part.text)).toEqual({ workspace_id: "ws-1", ...result });
+      expect(host.deleteWorkspace).toHaveBeenCalledWith("ws-1", { force: args.force ?? false, fingerprint: args.fingerprint });
+      const summaryText = hubToolPresentations.get(tool.name)!.summary({
+        name: tool.name, callId: "c1", args: input, status: "ok", resultText: part.text,
+      });
+      expect(summaryText).toBe(summary);
+    },
+  );
 
   test("project-scoped Hub tools filter queries, assign created workspaces, and block out-of-scope access", async () => {
     const { host, created } = fakeHostBridge();
