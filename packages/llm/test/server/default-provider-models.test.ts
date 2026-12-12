@@ -7,11 +7,11 @@ const model = (id: string, input?: number, name = id) => ({ id, name, cost: inpu
 
 describe("provider setup defaults", () => {
   for (const provider of ["openai", "openai-codex"]) {
-    test(`${provider} prioritizes Sol 6.1, then Astra 6.2, Astra 6, and Luna 6, regardless of price`, () => {
-      const models = [model("gpt-6-luna", 0.1), model("gpt-5.6-terra", 2), model("gpt-6-astra", 10), model("gpt-6.2-astra", 8), model("gpt-6.1-sol", 2), model("gpt-5.6-luna", 0.2)];
-      expect(defaultProviderModels(provider, models).map((entry) => entry.id)).toEqual(["gpt-6.1-sol", "gpt-6.2-astra", "gpt-6-astra", "gpt-6-luna"]);
+    test(`${provider} prioritizes Sol 6.1, then Astra 6.3, Astra 6.2, Astra 6, and Luna 6, regardless of price`, () => {
+      const models = [model("gpt-6-luna", 0.1), model("gpt-5.6-terra", 2), model("gpt-6.3-astra", 8), model("gpt-6-astra", 10), model("gpt-6.2-astra", 8), model("gpt-6.1-sol", 2), model("gpt-5.6-luna", 0.2)];
+      expect(defaultProviderModels(provider, models).map((entry) => entry.id)).toEqual(["gpt-6.1-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-astra", "gpt-6-luna"]);
       expect(models[0]!.id).toBe("gpt-6-luna");
-      expect(defaultProviderModels(provider, models.filter((entry) => entry.id !== "gpt-6.1-sol")).map((entry) => entry.id)).toEqual(["gpt-6.2-astra", "gpt-6-astra", "gpt-6-luna"]);
+      expect(defaultProviderModels(provider, models.filter((entry) => entry.id !== "gpt-6.1-sol")).map((entry) => entry.id)).toEqual(["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-astra", "gpt-6-luna"]);
     });
   }
   test("github-copilot prioritizes Astra 6.2 ahead of Astra 6", () => {

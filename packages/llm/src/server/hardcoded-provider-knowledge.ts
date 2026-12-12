@@ -18,6 +18,7 @@ interface ProviderKnowledgeRegistry {
 
 const hardcodedPopularModels: readonly (ProviderModelReference & { provider: string })[] = [
   { provider: "openai", id: "gpt-6.1-sol" },
+  { provider: "openai", id: "gpt-6.3-astra" },
   { provider: "openai", id: "gpt-6.2-astra" },
   { provider: "openai", id: "gpt-6-astra" },
   { provider: "openai", id: "gpt-6-luna" },
@@ -28,6 +29,7 @@ const hardcodedPopularModels: readonly (ProviderModelReference & { provider: str
   { provider: "github-copilot", id: "gpt-6-astra" },
   { provider: "xai", id: "grok-4.6" },
   { provider: "openai-codex", id: "gpt-6.1-sol" },
+  { provider: "openai-codex", id: "gpt-6.3-astra" },
   { provider: "openai-codex", id: "gpt-6.2-astra" },
   { provider: "openai-codex", id: "gpt-6-astra" },
   { provider: "openai-codex", id: "gpt-6-luna" },

@@ -96,7 +96,7 @@ describe("custom Pi model configuration", () => {
     for (const model of official.getModels()) expect(runtime.getModel(model.provider, model.id)).toEqual(model);
   });
 
-  test("ships GPT-6.2 Astra for OpenAI, Codex, and GitHub Copilot without adding API key auth to Codex", async () => {
+  test("ships Astra 6.2 and 6.3 only on their supported providers without changing provider auth", async () => {
     await setCustomModelsJson("");
     const runtime = await ModelRuntime.create({ modelsPath: join(dataDir, "pi-config", "models.json"), allowModelNetwork: false, refreshOnCreate: false });
     expect(runtime.getError()).toBeUndefined();
@@ -121,6 +121,16 @@ describe("custom Pi model configuration", () => {
       contextWindow: 1050000,
       maxTokens: 128000,
     });
+    for (const provider of ["openai", "openai-codex"]) {
+      expect(runtime.getModel(provider, "gpt-6.3-astra")).toMatchObject({
+        name: "GPT-6.3 Astra",
+        api: provider === "openai" ? "openai-responses" : "openai-codex-responses",
+        contextWindow: 272000,
+        maxTokens: 128000,
+        thinkingLevelMap: { off: null, minimal: provider === "openai" ? null : "low", max: "max" },
+      });
+    }
+    expect(runtime.getModel("github-copilot", "gpt-6.3-astra")).toBeUndefined();
     expect(isNoxModelProvider("modal")).toBe(true);
     expect(isNoxModelProvider("modal-kimi")).toBe(true);
     expect(isNoxModelProvider("openai")).toBe(false);
@@ -167,7 +177,7 @@ describe("custom Pi model configuration", () => {
     const effective = JSON.parse(await readFile(join(dataDir, "pi-config", "models.json"), "utf8"));
 
     expect(result.skippedOfficialModels).toEqual([{ provider: "openai-codex", id: "gpt-6.1-sol" }]);
-    expect(effective.providers["openai-codex"].models.map((entry: { id: string }) => entry.id)).toEqual(["gpt-6.2-astra", "future-model"]);
+    expect(effective.providers["openai-codex"].models.map((entry: { id: string }) => entry.id)).toEqual(["gpt-6.2-astra", "gpt-6.3-astra", "future-model"]);
     expect(JSON.parse(await getCustomModelsJson()).providers["openai-codex"].models).toHaveLength(2);
   });
 

@@ -9,6 +9,10 @@ const modalCompat = {
   supportsUsageInStreaming: true,
 };
 
+const openAiAstraModels = [
+  { id: "gpt-6.2-astra", name: "GPT-6.2 Astra" },
+  { id: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
+];
 const astra62Cost = {
   input: 8,
   output: 40,
@@ -73,9 +77,8 @@ export const noxModelProviders: JsonObject = {
     }],
   },
   openai: {
-    models: [{
-      id: "gpt-6.2-astra",
-      name: "GPT-6.2 Astra",
+    models: openAiAstraModels.map((model) => ({
+      ...model,
       api: "openai-responses",
       baseUrl: "https://api.openai.com/v1",
       reasoning: true,
@@ -97,12 +100,11 @@ export const noxModelProviders: JsonObject = {
         images: { maxPerRequest: 1500, resize: astra62ImageResize },
       },
       cost: astra62Cost,
-    }],
+    })),
   },
   "openai-codex": {
-    models: [{
-      id: "gpt-6.2-astra",
-      name: "GPT-6.2 Astra",
+    models: openAiAstraModels.map((model) => ({
+      ...model,
       api: "openai-codex-responses",
       baseUrl: "https://chatgpt.com/backend-api",
       reasoning: true,
@@ -121,7 +123,7 @@ export const noxModelProviders: JsonObject = {
         images: { resize: astra62ImageResize },
       },
       cost: astra62Cost,
-    }],
+    })),
   },
   "github-copilot": {
     models: [{
