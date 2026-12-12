@@ -60,30 +60,46 @@ export function agentsInTheCloudObservableTerminalTheme(): ObservableTerminalThe
   };
 }
 
-// Gespenst focuses on pointerdown, but a native touch release on its canvas can
-// undo that focus. Only completed taps should reclaim it; drags must still scroll.
 export class TerminalTouchFocus {
   private touch?: Touch;
+  private scrolling = false;
 
-  constructor(private readonly focus: () => void) {}
+  constructor(private readonly focus: (point: Touch) => void, private readonly scroll: (delta: number, point: Touch) => void) {}
 
   start(event: TouchEvent): void {
     this.touch = event.touches.length === 1 ? event.touches[0] : undefined;
+    this.scrolling = false;
   }
 
   move(event: TouchEvent): void {
-    if (event.touches.length !== 1 || !this.isTap(event.touches[0]!)) this.cancel();
+    const start = this.touch;
+    const point = event.touches[0];
+    if (!start || event.touches.length !== 1 || !point || start.identifier !== point.identifier) {
+      this.cancel();
+      return;
+    }
+    if (!this.scrolling && !this.isTap(point)) {
+      if (Math.abs(point.screenY - start.screenY) <= Math.abs(point.screenX - start.screenX)) {
+        this.cancel();
+        return;
+      }
+      this.scrolling = true;
+    }
+    if (this.scrolling) {
+      this.scroll(start.clientY - point.clientY, point);
+      this.touch = point;
+    }
   }
 
   cancel(): void { this.touch = undefined; }
 
   finish(event: TouchEvent): void {
-    const tapped = event.touches.length === 0 && event.changedTouches.length === 1
+    const tapped = !this.scrolling && event.touches.length === 0 && event.changedTouches.length === 1
       && this.isTap(event.changedTouches[0]!);
     this.cancel();
     if (!tapped) return;
     event.preventDefault();
-    this.focus();
+    this.focus(event.changedTouches[0]!);
   }
 
   private isTap(touch: Touch): boolean {

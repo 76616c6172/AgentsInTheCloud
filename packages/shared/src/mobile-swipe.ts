@@ -29,6 +29,7 @@ export function observeMobileSwipe(
   const start = (event: TouchEvent): void => {
     cancel();
     if (event.touches.length !== 1 || !(event.target instanceof Node) || !root.contains(event.target)) return;
+    if (event.target instanceof Element && event.target.closest("[data-no-mobile-swipe]")) return;
     suppressClickUntil = 0;
     if (!navigationFor(-1) && !navigationFor(1)) return;
     const touch = event.touches[0]!;

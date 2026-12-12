@@ -20,9 +20,9 @@ afterEach(async () => {
 });
 
 describe("Dictation settings", () => {
-  test("defaults to Nemotron English and preserves an explicit multilingual selection", async () => {
+  test("defaults to Cohere Transcribe 2 Nano Fast and preserves an explicit multilingual selection", async () => {
     await useTemporaryDataDirectory();
-    expect(await readDictationModel()).toBe("nemotron-en");
+    expect(await readDictationModel()).toBe("cohere-2-fast");
     await writeDictationModel("nemotron-3.5");
     expect(await readDictationModel()).toBe("nemotron-3.5");
   });

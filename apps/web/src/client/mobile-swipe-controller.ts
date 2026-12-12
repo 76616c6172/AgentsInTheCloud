@@ -1,5 +1,5 @@
 import { Controller } from "@hotwired/stimulus";
-import { phoneLayoutMediaQuery } from "@agents-in-the-cloud/shared";
+import { isTextEntry, phoneLayoutMediaQuery } from "@agents-in-the-cloud/shared";
 import { isMobileSwipeMessage, mobileSwipeMessage, observeMobileSwipe, type MobileSwipeDirection, type MobileSwipeDrag } from "@agents-in-the-cloud/shared/mobile-swipe";
 import { controllerForElement, workspaceNavigationController } from "./workspace-controller-registry.ts";
 import { noxSpreadMediaQuery } from "./nox-spread.ts";
@@ -121,6 +121,8 @@ export class MobileSwipeController extends Controller<HTMLElement> {
     this.settleMotion();
     const resolved = this.resolveNavigation(direction);
     if (!resolved) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && isTextEntry(active)) active.blur();
     document.dispatchEvent(new Event("agents-in-the-cloud:mobile-swipe-start"));
     if (resolved.motion === "drawer") return this.drawerDrag(resolved);
     if (resolved.motion === "spread") return this.spreadDrag(direction, resolved);

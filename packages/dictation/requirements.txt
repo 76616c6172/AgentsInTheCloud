@@ -1,0 +1,6 @@
+numpy==2.5.5
+pysilero-vad==3.4.1
+soxr==1.2.0
+transcribe-cpp==0.6.0
+transcribe-cpp-native==0.6.0
+websockets==17.4

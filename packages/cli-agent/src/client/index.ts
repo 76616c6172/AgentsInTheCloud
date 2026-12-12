@@ -1,6 +1,6 @@
 import { createNativeTerminalTextInputController, createTerminalKeyBarController, agentsInTheCloudObservableTerminalTheme, createObservableTerminalViewer, observableWebSocketUrl, TerminalFrame, type ObservableTerminalViewer } from "@agents-in-the-cloud/observable-terminal/client";
 import { latestExchangeTop } from "@agents-in-the-cloud/agent/client/transcript-navigation";
-import { anchorScrollBottom, CableTopics, changeLayout, type CableSubscription, composerSubmitKey, errorMessage, type AgentComposerSendPromptDetail, isWorkspacePaneVisible, setTextInputValue, workspaceFileOpenUrl, type WorkspaceClientModule } from "@agents-in-the-cloud/shared";
+import { anchorScrollBottom, CableTopics, changeLayout, type CableSubscription, composerSubmitKey, errorMessage, focusLikelyOpensSoftwareKeyboard, type AgentComposerSendPromptDetail, isWorkspacePaneVisible, setTextInputValue, workspaceFileOpenUrl, type WorkspaceClientModule } from "@agents-in-the-cloud/shared";
 
 export const agentsInTheCloudClientModule: WorkspaceClientModule = {
   id: "cli-agent",
@@ -218,7 +218,7 @@ export const agentsInTheCloudClientModule: WorkspaceClientModule = {
       toggleMode(): void {
         if (this.transcriptMode) {
           this.showTerminal();
-          this.focus();
+          if (!focusLikelyOpensSoftwareKeyboard()) this.focus();
         } else {
           this.showTranscript();
         }

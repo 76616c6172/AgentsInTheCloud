@@ -235,7 +235,7 @@ await scenario("mobile-composer-dictation", "Voice lives beside attach and send 
   recorder.add(
     check("Voice fits inside the composer", composer !== null && button !== null && button[0] >= composer[0] && button[1] >= composer[1] && button[0] + button[2] <= composer[0] + composer[2] && bottom(button) <= bottom(composer), `composer ${JSON.stringify(composer)}, voice ${JSON.stringify(button)}`),
     check("Voice is a compact, touch-friendly control", button !== null && button[2] >= 60 && button[3] >= 60 && close(button[2], button[3]), JSON.stringify(button)),
-    check("The mobile composer has close, attach, dictate and send", opened.after.buttons.join() === "close,attach,dictation,send", opened.after.buttons.join(", ")),
+    check("The mobile composer has dictate, close, attach and send", opened.after.buttons.join() === "dictation,close,attach,send", opened.after.buttons.join(", ")),
   );
   await recorder.file("voice-inside-composer.png", await page.screenshot());
   const closed = await transition(recorder, "close composer with voice", () => page.tap(sel.close));

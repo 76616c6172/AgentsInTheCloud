@@ -20,7 +20,6 @@ export function createAgentComposerController(Controller: WorkspaceClientControl
     private activeSelection = false;
     private pane!: HTMLElement;
     private longPress?: ReturnType<typeof setTimeout>;
-    private suppressNextClick = false;
 
     connect(): void {
       this.pane = this.element.closest<HTMLElement>('[data-workspace-pane-role="agent"]')!;
@@ -68,6 +67,7 @@ export function createAgentComposerController(Controller: WorkspaceClientControl
           this.blurInput();
         }
         this.element.classList.toggle("agent-composer-open", open);
+        if (open) this.element.dispatchEvent(new Event("agent-composer:opening"));
         this.autosize();
       });
     }
@@ -102,7 +102,6 @@ export function createAgentComposerController(Controller: WorkspaceClientControl
     }
 
     open(): void {
-      if (this.suppressNextClick) return;
       this.setOpen(true);
       if (this.focusesOnOpen) this.input!.focus({ preventScroll: true });
     }
@@ -163,33 +162,29 @@ export function createAgentComposerController(Controller: WorkspaceClientControl
       this.openerTarget.parentElement!.toggleAttribute("data-draft", draft);
     }
     pressOpener(event: PointerEvent): void {
-      if (event.button !== 0) return;
+      if (!event.isPrimary || event.button !== 0) return;
       clearTimeout(this.longPress);
+      this.element.dispatchEvent(new Event("agent-composer:opening"));
       this.longPress = setTimeout(() => {
         this.longPress = undefined;
-        this.suppressNextClick = true;
         this.setOpen(true);
-        this.element.querySelector<HTMLButtonElement>(':scope > .composer [data-dictation-composer-target="button"]')!.click();
-        const swallow = (click: MouseEvent): void => { click.preventDefault(); click.stopImmediatePropagation(); };
-        const release = (): void => {
-          document.removeEventListener("pointerup", release, true);
-          document.removeEventListener("pointercancel", release, true);
-          document.addEventListener("click", swallow, true);
-          setTimeout(() => {
-            document.removeEventListener("click", swallow, true);
-            this.suppressNextClick = false;
-          }, 400);
-        };
-        document.addEventListener("pointerup", release, true);
-        document.addEventListener("pointercancel", release, true);
+        const mic = this.element.querySelector<HTMLButtonElement>(':scope > .composer [data-dictation-composer-target="button"]')!;
+        mic.dispatchEvent(new CustomEvent("dictation:hold", { detail: event.pointerId }));
       }, longPressMs);
     }
 
     releaseOpener(): void {
+      if (this.longPress === undefined) return;
       clearTimeout(this.longPress);
       this.longPress = undefined;
+      requestAnimationFrame(() => {
+        if (!this.isOpen && this.longPress === undefined) this.element.dispatchEvent(new Event("agent-composer:closing"));
+      });
     }
 
+    finishOpenerTouch(event: TouchEvent): void {
+      if (this.isOpen) event.preventDefault();
+    }
     suppressContextMenu(event: Event): void {
       event.preventDefault();
     }

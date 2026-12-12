@@ -2,11 +2,9 @@ import { observableWebSocketUrl } from "@agents-in-the-cloud/observable-terminal
 import { composerSubmitKey, errorMessage, focusLikelyOpensSoftwareKeyboard, isWorkspacePaneVisible, isTextEntry, notifyInputListeners, setTextInputValue, type WorkspaceClientControllerConstructor } from "@agents-in-the-cloud/shared";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
-import { type MicrophoneLease, SharedMicrophone } from "./microphone.ts";
-import { VoiceRibbons } from "./voice-ribbon.ts";
+import { ComposerMicrophone } from "./microphone.ts";
 
 type DictationState = "idle" | "loading" | "recording" | "finishing" | "error";
-type AudioCapture = { context: AudioContext; processor: ScriptProcessorNode; analyser: AnalyserNode };
 const dictationEventSchema = Type.Object({
   type: Type.String(),
   status: Type.Optional(Type.Union([Type.Literal("loading"), Type.Literal("error")])),
@@ -14,7 +12,6 @@ const dictationEventSchema = Type.Object({
   delta: Type.Optional(Type.String()),
   transcript: Type.Optional(Type.String()),
   error: Type.Optional(Type.Object({ message: Type.String() })),
-  progress: Type.Optional(Type.Number({ minimum: 0, maximum: 100 })),
 });
 type DictationEvent = Static<typeof dictationEventSchema>;
 const trailingSilenceSeconds = 1;
@@ -26,14 +23,16 @@ function composeTranscript(prefix: string, spoken: string, suffix: string) {
   return { text: `${insertion}${right}${suffix}`, caret: insertion.length };
 }
 
-export function createDictationComposerController(Controller: WorkspaceClientControllerConstructor, microphoneSource: SharedMicrophone) {
+export function createDictationComposerController(Controller: WorkspaceClientControllerConstructor) {
   return class DictationComposerController extends Controller {
-    static targets = ["button", "ribbon", "status", "error"];
+    static targets = ["button", "meter", "status", "error"];
     static values = { workspaceId: String, workspaceTemplateId: String };
 
     declare readonly workspaceIdValue: string;
     declare readonly workspaceTemplateIdValue: string;
+    declare readonly buttonTarget: HTMLButtonElement;
     declare readonly buttonTargets: HTMLButtonElement[];
+    declare readonly meterTargets: HTMLElement[];
     declare readonly statusTargets: HTMLElement[];
     declare readonly errorTargets: HTMLElement[];
 
@@ -47,12 +46,12 @@ export function createDictationComposerController(Controller: WorkspaceClientCon
 
     private state: DictationState = "idle";
     private socket?: WebSocket;
-    private capture?: AudioCapture;
+    private pointerId?: number;
+    private pendingAudio?: (string | ArrayBuffer)[];
     private audioContext?: AudioContext;
-    private microphone?: MicrophoneLease;
-    private microphoneReady?: Promise<void>;
-    private readonly levelSamples = new Float32Array(256);
-    private readonly ribbons = new VoiceRibbons(() => this.voiceLevel());
+    private readonly microphone = new ComposerMicrophone();
+    private dialog?: HTMLDialogElement | null;
+    private processor?: ScriptProcessorNode;
     private prefix = "";
     private suffix = "";
     private committed = "";
@@ -64,20 +63,19 @@ export function createDictationComposerController(Controller: WorkspaceClientCon
       window.addEventListener("keydown", this.keydown);
       document.addEventListener("agents-in-the-cloud:workspace-pane-hidden", this.hidden);
       this.element.addEventListener("agent-composer:closing", this.closing);
-    }
-
-    ribbonTargetConnected(canvas: HTMLCanvasElement): void {
-      this.ribbons.add(canvas);
-    }
-
-    ribbonTargetDisconnected(canvas: HTMLCanvasElement): void {
-      this.ribbons.remove(canvas);
+      this.element.addEventListener("agent-composer:opening", this.prepareMicrophone);
+      this.dialog = this.element.closest("dialog");
+      this.dialog?.addEventListener("close", this.closing);
+      this.refreshMicrophone();
     }
 
     disconnect(): void {
       window.removeEventListener("keydown", this.keydown);
       document.removeEventListener("agents-in-the-cloud:workspace-pane-hidden", this.hidden);
       this.element.removeEventListener("agent-composer:closing", this.closing);
+      this.element.removeEventListener("agent-composer:opening", this.prepareMicrophone);
+      this.dialog?.removeEventListener("close", this.closing);
+      this.microphone.release();
       this.closeSession();
       this.submitPending = false;
       this.pendingSubmitter = undefined;
@@ -90,12 +88,22 @@ export function createDictationComposerController(Controller: WorkspaceClientCon
       }, 0);
     };
 
+    private readonly prepareMicrophone = (): void => {
+      if (document.hidden || !document.hasFocus() || !isWorkspacePaneVisible(this.element)) return;
+      void this.microphone.prepare();
+    };
+
     private readonly closing = (): void => {
+      this.microphone.release();
+      this.stopDictation();
+    };
+
+    private stopDictation(): void {
       this.submitPending = false;
       this.pendingSubmitter = undefined;
       if (this.state === "recording") this.finish();
       else if (this.state === "loading") this.cancel();
-    };
+    }
 
     private readonly keydown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || this.state === "idle" || this.state === "error") return;
@@ -117,7 +125,8 @@ export function createDictationComposerController(Controller: WorkspaceClientCon
 
     submit(event: SubmitEvent): void {
       if (this.state === "idle" || this.state === "error") return;
-      if (this.state === "loading" && this.input.value.trim()) {
+      if (this.state === "loading") {
+        if (!this.input.value.trim()) event.preventDefault();
         this.cancel();
         return;
       }
@@ -128,20 +137,54 @@ export function createDictationComposerController(Controller: WorkspaceClientCon
         ? event.submitter
         : undefined;
       if (this.state === "recording") this.finish();
-      else if (this.state === "loading") this.setState("finishing", "Finishing…");
     }
 
-    toggle(): void {
-      if (this.state === "recording") {
-        this.finish();
+    press(event: PointerEvent | CustomEvent<number>): void {
+      if (event instanceof PointerEvent && (!event.isPrimary || event.button !== 0)) return;
+      if (document.hidden || this.pointerId !== undefined || this.state === "finishing") return;
+      event.preventDefault();
+      if (this.state === "recording" || this.state === "loading") {
+        this.stopDictation();
         return;
       }
-      if (this.state === "loading") {
-        this.cancel();
-        return;
-      }
-      if (this.state === "finishing") return;
+      const pointerId = event instanceof PointerEvent ? event.pointerId : event.detail;
+      this.buttonTarget.setPointerCapture(pointerId);
+      this.pointerId = pointerId;
       this.start();
+    }
+
+    release(event: PointerEvent): void {
+      if (event.pointerId !== this.pointerId) return;
+      this.stopDictation();
+    }
+
+    refreshMicrophone(): void {
+      if (document.hidden || !document.hasFocus()) {
+        this.background();
+      } else if (this.composer.checkVisibility()) {
+        this.prepareMicrophone();
+      }
+    }
+
+    background(): void {
+      this.microphone.release();
+      if (this.state === "loading" || this.state === "recording") this.stopDictation();
+    }
+
+    interrupt(event: Event): void {
+      if (this.pointerId === undefined) return;
+      if (event instanceof PointerEvent && event.pointerId !== this.pointerId) return;
+      this.cancel();
+    }
+
+    suppressTouchDefault(event: Event): void {
+      event.preventDefault();
+    }
+
+    toggle(event: MouseEvent): void {
+      if (document.hidden || event.detail !== 0 || this.state === "finishing") return;
+      if (this.state === "recording" || this.state === "loading") this.stopDictation();
+      else this.start();
     }
 
     private start(): void {
@@ -153,32 +196,17 @@ export function createDictationComposerController(Controller: WorkspaceClientCon
       this.partial = "";
       this.submitPending = false;
       this.pendingSubmitter = undefined;
-      this.setState("loading", "Preparing dictation model…");
+      this.setState("loading", "Starting mic…");
       const focused = document.activeElement;
       this.element.dispatchEvent(new CustomEvent("dictation-composer:started", { bubbles: true }));
       this.input.blur();
       if (focused instanceof HTMLElement && this.element.contains(focused) && isTextEntry(focused)) focused.blur();
-      this.setProgress(0);
       const query = this.workspaceIdValue ? `?workspaceId=${encodeURIComponent(this.workspaceIdValue)}`
         : this.workspaceTemplateIdValue ? `?workspaceTemplateId=${encodeURIComponent(this.workspaceTemplateIdValue)}` : "";
       const socket = new WebSocket(observableWebSocketUrl(`/dictation/realtime${query}`));
       this.socket = socket;
-      // Permission and AudioContext activation belong to the user's gesture, not a later
-      // socket event. Prepare them while the model starts, without sending audio yet.
-      try {
-        const context = new AudioContext();
-        this.audioContext = context;
-        this.microphoneReady = microphoneSource.acquire().then((microphone) => {
-          if (this.socket !== socket) microphone.release();
-          else this.microphone = microphone;
-        });
-        void Promise.all([context.resume(), this.microphoneReady]).catch((error) => {
-          if (this.socket === socket) this.fail(errorMessage(error));
-        });
-      } catch (error) {
-        this.fail(errorMessage(error));
-        return;
-      }
+      this.pendingAudio = [];
+      void this.startCapture(socket);
       socket.addEventListener("message", (event) => {
         if (this.socket !== socket) return;
         this.received(Value.Parse(dictationEventSchema, JSON.parse(String(event.data))));
@@ -195,16 +223,15 @@ export function createDictationComposerController(Controller: WorkspaceClientCon
     private received(event: DictationEvent): void {
       if (event.type === "agents-in-the-cloud.dictation.status") {
         if (event.status === "loading") {
-          if (this.state === "finishing") return;
-          this.setState("loading", event.message ?? "Preparing dictation model…");
-          this.setProgress(event.progress ?? 0);
+          if (this.state === "finishing" && event.message) this.setState("finishing", event.message);
         }
         else if (event.status === "error") this.fail(event.message ?? "Dictation failed");
         return;
       }
       if (event.type === "session.created") {
-        if (this.state === "finishing") this.commitAudio();
-        else void this.startCapture();
+        for (const message of this.pendingAudio!) this.socket!.send(message);
+        this.pendingAudio = undefined;
+        if (this.state === "finishing") this.setState("finishing", "Transcribing…");
       } else if (event.type.endsWith(".delta")) {
         this.partial += event.delta ?? "";
         this.renderTranscript();
@@ -220,62 +247,59 @@ export function createDictationComposerController(Controller: WorkspaceClientCon
       }
     }
 
-    private async startCapture(): Promise<void> {
-      const socket = this.socket;
+    private async startCapture(socket: WebSocket): Promise<void> {
       try {
-        await this.microphoneReady;
-        if (this.socket !== socket || socket?.readyState !== WebSocket.OPEN) return;
-        if (this.state === "finishing") {
-          this.commitAudio();
-          return;
-        }
-        const microphone = this.microphone!;
-        const context = this.audioContext!;
-        const source = context.createMediaStreamSource(microphone.stream);
-        const processor = context.createScriptProcessor(4096, 1, 1);
-        const analyser = context.createAnalyser();
+        const microphone = await this.microphone.acquire();
+        if (!microphone || this.socket !== socket) return;
+        const context = new AudioContext();
+        this.audioContext = context;
+        const source = context.createMediaStreamSource(microphone);
+        if (context.state !== "running") await context.resume();
+        if (this.socket !== socket) return;
+        const processor = context.createScriptProcessor(1024, 1, 1);
         const sink = context.createGain();
-        analyser.fftSize = 256;
-        analyser.smoothingTimeConstant = 0.72;
         sink.gain.value = 0;
-        processor.onaudioprocess = (audioEvent) => {
-          if (this.socket?.readyState !== WebSocket.OPEN || this.state !== "recording") return;
-          const samples = audioEvent.inputBuffer.getChannelData(0);
+        const meters = this.meterTargets;
+        processor.onaudioprocess = (event) => {
+          if (this.processor !== processor) return;
+          const samples = event.inputBuffer.getChannelData(0);
           const pcm = new Int16Array(samples.length);
+          let energy = 0;
           for (let index = 0; index < samples.length; index += 1) {
-            pcm[index] = Math.max(-32768, Math.min(32767, Math.round((samples[index] ?? 0) * 32767)));
+            const sample = samples[index]!;
+            energy += sample * sample;
+            pcm[index] = Math.max(-32768, Math.min(32767, Math.round(sample * 32767)));
           }
-          this.socket.send(pcm.buffer);
+          const level = Math.min(1, Math.sqrt(energy / samples.length) * 9);
+          for (const meter of meters) meter.style.setProperty("--voice-level", level.toFixed(2));
+          this.sendAudio(pcm.buffer);
         };
-        source.connect(analyser);
-        analyser.connect(processor);
+        source.connect(processor);
         processor.connect(sink);
         sink.connect(context.destination);
-        this.capture = { context, processor, analyser };
-        this.socket?.send(JSON.stringify({
+        this.processor = processor;
+        this.sendAudio(JSON.stringify({
           type: "session.update",
           session: { sample_rate: context.sampleRate, language: "auto", automatic_punctuation: true },
         }));
-        this.setState("recording", "Listening…");
+        this.setState("recording", this.pointerId === undefined ? "Listening…" : "Release to transcribe");
       } catch (error) {
         if (this.socket === socket) this.fail(errorMessage(error));
       }
     }
 
-    private finish(): void {
-      this.setState("finishing", "Finishing…");
-      const { sampleRate } = this.capture!.context;
-      this.stopCapture();
-      if (this.socket?.readyState !== WebSocket.OPEN) {
-        this.fail("Dictation disconnected. Your text is still here.");
-        return;
-      }
-      this.socket.send(new Int16Array(Math.round(sampleRate * trailingSilenceSeconds)).buffer);
-      this.commitAudio();
+    private sendAudio(message: string | ArrayBuffer): void {
+      if (this.pendingAudio) this.pendingAudio.push(message);
+      else this.socket!.send(message);
     }
 
-    private commitAudio(): void {
-      this.socket!.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+    private finish(): void {
+      this.pointerId = undefined;
+      this.setState("finishing", "Transcribing…");
+      const { sampleRate } = this.audioContext!;
+      this.stopCapture();
+      this.sendAudio(new Int16Array(Math.round(sampleRate * trailingSilenceSeconds)).buffer);
+      this.sendAudio(JSON.stringify({ type: "input_audio_buffer.commit" }));
     }
 
     private dictationFinished(): void {
@@ -305,27 +329,17 @@ export function createDictationComposerController(Controller: WorkspaceClientCon
     }
 
     private stopCapture(): void {
-      this.microphone?.release();
-      this.microphone = undefined;
-      if (this.capture) this.capture.processor.onaudioprocess = null;
+      if (this.processor) this.processor.onaudioprocess = null;
       if (this.audioContext && this.audioContext.state !== "closed") void this.audioContext.close();
       this.audioContext = undefined;
-      this.microphoneReady = undefined;
-      this.capture = undefined;
+      this.processor = undefined;
+      for (const meter of this.meterTargets) meter.style.removeProperty("--voice-level");
     }
 
     private renderTranscript(): void {
       if (!this.committed && !this.partial) return;
       setTextInputValue(this.input, this.transcript().text);
       this.input.scrollTop = this.input.scrollHeight;
-    }
-
-    private voiceLevel(): number {
-      if (!this.capture) return 0;
-      this.capture.analyser.getFloatTimeDomainData(this.levelSamples);
-      let energy = 0;
-      for (const sample of this.levelSamples) energy += sample * sample;
-      return Math.min(1, (Math.sqrt(energy / this.levelSamples.length) * 6) ** 0.8);
     }
 
     cancel(): void {
@@ -340,6 +354,8 @@ export function createDictationComposerController(Controller: WorkspaceClientCon
       this.stopCapture();
       this.socket?.close();
       this.socket = undefined;
+      this.pendingAudio = undefined;
+      this.pointerId = undefined;
     }
 
     private fail(message: string): void {
@@ -349,25 +365,20 @@ export function createDictationComposerController(Controller: WorkspaceClientCon
       this.setState("error", message);
     }
 
-    private setProgress(progress: number): void {
-      this.ribbons.progress = progress / 100;
-    }
-
     private setState(state: DictationState, label: string): void {
       const working = state === "loading" || state === "finishing";
       this.state = state;
-      const actionLabel = state === "recording" ? "Done"
+      const actionLabel = state === "recording" ? (this.pointerId === undefined ? "Done" : "Release to transcribe")
         : state === "loading" ? "Cancel"
-        : state === "finishing" ? "Finishing…" : "Speak";
+        : state === "finishing" ? "Transcribing…" : "Hold to talk";
       for (const button of this.buttonTargets) {
         button.dataset.state = state;
         button.disabled = state === "finishing";
-        button.toggleAttribute("aria-busy", working || state === "recording");
+        button.ariaBusy = working ? "true" : "false";
         button.ariaPressed = state === "recording" || state === "finishing" ? "true" : "false";
         button.title = actionLabel;
         button.setAttribute("aria-label", actionLabel);
       }
-      this.ribbons.setState(state === "recording" ? "listening" : state === "error" ? "idle" : state);
       for (const status of this.statusTargets) status.textContent = label;
       for (const error of this.errorTargets) {
         error.hidden = state !== "error";
@@ -379,8 +390,6 @@ export function createDictationComposerController(Controller: WorkspaceClientCon
       this.input.readOnly = dictating;
       this.input.inert = dictating;
       if (dictationStateChanged) notifyInputListeners(this.input);
-      if (state === "finishing") this.setProgress(100);
-      else if (!working) this.setProgress(0);
     }
   };
 }

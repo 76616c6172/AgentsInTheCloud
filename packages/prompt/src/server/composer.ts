@@ -11,7 +11,6 @@ const sendIcon = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5m
 
 /**
  * The shared form body; each host owns its form, supplementary UI, and optional footer.
- * Buttons form one column on the right, top to bottom: close (collapsible composers only), attach, dictate, send.
  * Prompt template buttons wrap under the text field, beside the buttons.
  */
 export function renderComposerBody(options: {
@@ -29,9 +28,9 @@ export function renderComposerBody(options: {
   return `<input type="hidden" name="attachmentDraft" value="${escapeHtml(draft.id)}">
     <div class="agent-attach-row" id="${escapeHtml(draft.rowId)}" data-agent-attachments-target="row">${(draft.attachments ?? []).map((attachment) => renderAttachmentChip(attachment, draft.id)).join("")}</div>
     <div class="composer-input-area">${options.inputHtml}${options.promptTemplateButtons ? '<div class="composer-prompt-template-buttons" data-agent-completions-target="promptTemplateButtons"></div>' : ""}<div class="composer-buttons">
+      <span class="composer-button composer-dictation" data-dictation-composer-target="meter">${renderDictationComposerControl()}</span>
       ${close}
       <span class="composer-button composer-attach">${renderAttachmentPicker("icon-only")}</span>
-      <span class="composer-button composer-dictation">${renderDictationComposerControl()}</span>
       <span class="composer-button composer-send">${send}</span>
     </div></div>
     <p role="status" data-agent-attachments-target="status" hidden></p>`;
@@ -59,7 +58,7 @@ export function renderOpenComposerButton(): string {
   const button = buttonHtml({
     type: "button", variant: "secondary",
     content: { kind: "icon-only", iconHtml: Icons.Keyboard, label: "Open composer" },
-    attributesHtml: 'data-popular-button data-agent-composer-target="opener" data-action="click->agent-composer#open pointerdown->agent-composer#pressOpener pointerup->agent-composer#releaseOpener pointercancel->agent-composer#releaseOpener pointerleave->agent-composer#releaseOpener contextmenu->agent-composer#suppressContextMenu" aria-description="Hold to dictate"',
+    attributesHtml: 'data-popular-button data-no-mobile-swipe data-agent-composer-target="opener" data-action="click->agent-composer#open pointerdown->agent-composer#pressOpener pointerup->agent-composer#releaseOpener pointercancel->agent-composer#releaseOpener blur@window->agent-composer#releaseOpener visibilitychange@document->agent-composer#releaseOpener pagehide@window->agent-composer#releaseOpener pointerleave->agent-composer#releaseOpener touchend->agent-composer#finishOpenerTouch:!passive contextmenu->agent-composer#suppressContextMenu" aria-description="Hold to dictate"',
   });
   return `<div class="agent-composer-opener">${button}<span class="status-dot attention agent-composer-draft-dot" aria-hidden="true"></span></div>`;
 }

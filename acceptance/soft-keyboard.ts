@@ -263,7 +263,7 @@ await scenario("ios-D12-D13-done", "D12/D13: dismissing the keyboard with Done r
   const { after } = await transition(recorder, "Done", () => tapDone());
   recorder.add(
     check("Keyboard down, composer stays open", !after.keyboard && after.composer !== null && !after.focus.includes("composer-input"), `arranged: ${after.keyboard}, composer ${JSON.stringify(after.composer)}, focus: ${after.focus || "body"}`),
-    check("D4: all four composer buttons back", after.buttons.join() === "close,attach,dictation,send", after.buttons.join(", ")),
+    check("D4: all four composer buttons back", after.buttons.join() === "dictation,close,attach,send", after.buttons.join(", ")),
   );
 });
 
@@ -320,7 +320,7 @@ await scenario("ios-composer-tap-and-column", "On the phone itself: a tap anywhe
   const measure = (): Promise<{ column: boolean; composer: number; max: number }> => page.evaluate(`(() => {
     const c = [...document.querySelectorAll(".agent-composer-pane > .composer")].find((e) => e.checkVisibility());
     const slots = [...c.querySelectorAll(".composer-button")].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect());
-    const column = slots.length === 3 && slots.every((r, i) => Math.abs(r.right - slots[0].right) < 1 && (i === 0 || r.top >= slots[i - 1].bottom - 1));
+    const column = slots.length === 4 && slots.every((r, i) => Math.abs(r.left + r.width / 2 - slots[0].left - slots[0].width / 2) < 1 && (i === 0 || r.top >= slots[i - 1].bottom - 1));
     return { column, composer: c.getBoundingClientRect().height, max: document.documentElement.clientHeight * 0.4 };
   })()`);
   const empty = await measure();
@@ -328,7 +328,7 @@ await scenario("ios-composer-tap-and-column", "On the phone itself: a tap anywhe
   const { after } = await transition(recorder, "large paste lands 20 lines", () => set(Array.from({ length: 20 }, (_, index) => `Pasted sentence number ${index + 1}.`).join(" ")), { video: false });
   const long = await measure();
   recorder.add(
-    check("B: long text keeps the column", long.column && after.buttons.join() === "close,attach,dictation,send", `column: ${long.column}; slots ${after.buttons.join(", ")}`),
+    check("B: long text keeps the column", long.column && after.buttons.join() === "dictation,close,attach,send", `column: ${long.column}; slots ${after.buttons.join(", ")}`),
     check("H3: the composer stays within 40%", long.composer <= long.max + 1, `composer ${Math.round(long.composer)}px, max ${Math.round(long.max)}px`),
   );
   await set("");

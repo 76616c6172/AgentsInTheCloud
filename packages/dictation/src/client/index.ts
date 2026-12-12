@@ -1,8 +1,6 @@
 import { isWorkspacePaneVisible, type WorkspaceClientModule } from "@agents-in-the-cloud/shared";
 import { createDictationComposerController } from "./dictation-controller.ts";
-import { SharedMicrophone } from "./microphone.ts";
 
-const sharedMicrophone = new SharedMicrophone();
 const dictationButtonSelector = '[data-dictation-composer-target="button"]';
 
 function activeDictationButton(): HTMLButtonElement | null {
@@ -15,7 +13,7 @@ function activeDictationButton(): HTMLButtonElement | null {
 export const agentsInTheCloudClientModule: WorkspaceClientModule = {
   id: "dictation",
   install({ application, Controller, hooks }) {
-    application.register("dictation-composer", createDictationComposerController(Controller, sharedMicrophone));
+    application.register("dictation-composer", createDictationComposerController(Controller));
     hooks.registerCommand({
       id: "dictation.toggle",
       label: "Start or stop dictation",

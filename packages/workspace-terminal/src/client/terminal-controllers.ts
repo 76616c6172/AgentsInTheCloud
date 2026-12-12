@@ -35,7 +35,14 @@ function createTerminalViewController(Controller: WorkspaceClientControllerConst
     declare readonly connectionStatusTarget: HTMLElement;
     declare readonly element: HTMLElement;
     declare readonly urlValue: string;
-    private readonly touchFocus = new TerminalTouchFocus(() => this.viewer?.focus());
+    private readonly touchFocus = new TerminalTouchFocus((point) => {
+      const viewer = this.viewer;
+      if (!viewer) return;
+      const pointer = new PointerEvent("pointerup", { clientX: point.clientX, clientY: point.clientY });
+      viewer.dragPointer(pointer, "press", false);
+      viewer.dragPointer(pointer, "release", false);
+      viewer.focus();
+    }, (delta, point) => this.viewer?.scrollTouch(delta, point.clientX, point.clientY));
     private pointerDrag?: { id: number; select: boolean };
     private frame?: TerminalFrame;
     private readonly resize = new ResizeObserver(() => this.frame?.update());
@@ -113,7 +120,10 @@ function createTerminalViewController(Controller: WorkspaceClientControllerConst
     finishTerminalTouch(event: TouchEvent): void { this.touchFocus.finish(event); }
 
     dragPointer(event: PointerEvent): void {
-      if (event.pointerType === "touch") return;
+      if (event.pointerType === "touch") {
+        event.stopPropagation();
+        return;
+      }
       const host = event.currentTarget;
       if (!(host instanceof HTMLElement)) throw new Error("terminal pointer action must come from its host");
       const viewer = this.viewer;

@@ -5,10 +5,11 @@ import { workspaceWorkHostPath } from "@agents-in-the-cloud/workspace";
 import { cachedWorkspaceTemplateSourcePath } from "@agents-in-the-cloud/workspace-templates";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import { readDictationModel, dictationModel, type DictationModelId } from "./models.ts";
+import { readDictationModel, dictationModel } from "./models.ts";
 import { captureProcessStderr, processExitMessage } from "./process-diagnostics.ts";
 import { addTranscriptionContext, readDictationContext } from "./dictation-context.ts";
 import { ensureTranscriptionRuntime } from "./runtime.ts";
+import { ensureCohereRuntime } from "./cohere-runtime.ts";
 import { spawnTranscriptionProcess } from "./process.ts";
 
 const transcriptionPort = 8098;
@@ -16,6 +17,7 @@ const transcriptionReadyUrl = `http://127.0.0.1:${transcriptionPort}/ready`;
 const transcriptionSocketUrl = `ws://127.0.0.1:${transcriptionPort}/v1/realtime`;
 let transcriptionServer: Promise<void> | undefined;
 let transcriptionProcess: ReturnType<typeof Bun.spawn> | undefined;
+let modelGeneration = 0;
 
 async function isTranscriptionServerReady(): Promise<boolean> {
   try {
@@ -29,9 +31,15 @@ function transcriptionCacheDir(): string {
   return agentsInTheCloudDataPath(getAgentsInTheCloudRuntimeContext(), "transcription-cache");
 }
 
-async function artifactProgress(modelId: DictationModelId): Promise<number> {
-  const { artifact } = dictationModel(modelId);
-  const path = join(transcriptionCacheDir(), "nemo-speech", "models", artifact.repository, artifact.revision, artifact.filename);
+type DictationModel = ReturnType<typeof dictationModel>;
+
+function artifactPath({ runtime, artifact }: DictationModel): string {
+  return join(transcriptionCacheDir(), runtime, "models", artifact.repository, artifact.revision, artifact.filename);
+}
+
+async function artifactProgress(model: DictationModel): Promise<number> {
+  const { artifact } = model;
+  const path = artifactPath(model);
   const size = await stat(path).then((file) => file.size).catch(async (error) => {
     if (!isNotFoundError(error)) throw error;
     return await stat(`${path}.partial`).then((file) => file.size).catch((partialError) => {
@@ -42,34 +50,45 @@ async function artifactProgress(modelId: DictationModelId): Promise<number> {
   return Math.min(100, Math.floor(size / artifact.size * 100));
 }
 
-async function startTranscriptionServer(model: DictationModelId): Promise<void> {
-  if (await isTranscriptionServerReady()) return;
-
-  const cacheDir = transcriptionCacheDir();
-  const executable = await ensureTranscriptionRuntime(cacheDir);
-  const child = spawnTranscriptionProcess([
+async function startTranscriptionServer(model: DictationModel, executable: string): Promise<void> {
+  const command = model.runtime === "cohere" ? [
+    executable, "-I", join(import.meta.dir, "cohere.py"),
+    "--port", String(transcriptionPort),
+    "--model", artifactPath(model),
+    "--url", `https://huggingface.co/${model.artifact.repository}/resolve/${model.artifact.revision}/${model.artifact.filename}`,
+    "--sha256", model.artifact.sha256,
+    ...(model.id === "cohere-2-full-fast" ? ["--full"] : []),
+  ] : [
     executable,
     "serve",
     "--host", "127.0.0.1",
     "--port", String(transcriptionPort),
     "--threads", String(Math.max(2, Math.min(8, availableParallelism()))),
-    "--asr-model", model,
+    "--asr-model", model.id,
     "--device", "cpu",
     "--no-ui",
-  ], cacheDir);
+  ];
+  const child = spawnTranscriptionProcess(command, transcriptionCacheDir());
   transcriptionProcess = child;
+  void child.exited.then(() => {
+    if (transcriptionProcess !== child) return;
+    transcriptionServer = undefined;
+    transcriptionProcess = undefined;
+  });
   const stderr = captureProcessStderr(child.stderr);
 
   for (let attempt = 0; attempt < 1_200; attempt += 1) {
+    if (child.exitCode !== null) throw new Error(processExitMessage(model.name, child.exitCode, await stderr));
+    if (child !== transcriptionProcess) throw new Error("The dictation model changed");
     if (await isTranscriptionServerReady()) return;
-    if (child.exitCode !== null) throw new Error(processExitMessage("NeMo Speech", child.exitCode, await stderr));
     await Bun.sleep(500);
   }
   child.kill();
-  throw new Error("NeMo Speech did not become ready within ten minutes");
+  throw new Error(`${model.name} did not become ready within ten minutes`);
 }
 
 export async function stopTranscriptionServer(): Promise<void> {
+  modelGeneration++;
   const process = transcriptionProcess;
   transcriptionProcess = undefined;
   transcriptionServer = undefined;
@@ -78,12 +97,14 @@ export async function stopTranscriptionServer(): Promise<void> {
   await process.exited;
 }
 
-function ensureTranscriptionServer(model: DictationModelId): Promise<void> {
-  transcriptionServer ??= startTranscriptionServer(model).catch((error) => {
-    transcriptionServer = undefined;
+function ensureTranscriptionServer(model: DictationModel, executable: string): Promise<void> {
+  if (transcriptionServer) return transcriptionServer;
+  const pending = startTranscriptionServer(model, executable).catch((error) => {
+    if (transcriptionServer === pending) transcriptionServer = undefined;
     throw error;
   });
-  return transcriptionServer;
+  transcriptionServer = pending;
+  return pending;
 }
 
 function status(socket: WorkspaceSocketConnection, state: "loading" | "error", message: string, progress?: number): void {
@@ -100,28 +121,33 @@ export const createDictationSocketSession: WorkspaceServerSocketHandler = (url) 
   async function connect(): Promise<void> {
     let progressTimer: ReturnType<typeof setInterval> | undefined;
     try {
-      const modelId = await readDictationModel();
-      const workspaceId = url.searchParams.get("workspaceId");
-      const workspaceTemplateId = url.searchParams.get("workspaceTemplateId");
-      const source = workspaceId ? workspaceWorkHostPath(workspaceId)
-        : workspaceTemplateId ? await cachedWorkspaceTemplateSourcePath(workspaceTemplateId) : undefined;
-      phrases = source ? await readDictationContext(source) : [];
-      const model = dictationModel(modelId);
+      const generation = modelGeneration;
+      const model = dictationModel(await readDictationModel());
+      if (model.runtime === "nemo-speech") {
+        const workspaceId = url.searchParams.get("workspaceId");
+        const workspaceTemplateId = url.searchParams.get("workspaceTemplateId");
+        const source = workspaceId ? workspaceWorkHostPath(workspaceId)
+          : workspaceTemplateId ? await cachedWorkspaceTemplateSourcePath(workspaceTemplateId) : undefined;
+        phrases = source ? await readDictationContext(source) : [];
+      }
       let reportedProgress = -1;
       const reportProgress = async () => {
         if (!browser) return;
-        const progress = await artifactProgress(modelId);
+        const progress = await artifactProgress(model);
         if (progress === reportedProgress) return;
         reportedProgress = progress;
         const message = progress < 100 ? `Downloading ${model.name} · ${progress}%` : `Loading ${model.name}…`;
         status(browser, "loading", message, progress);
       };
       if (browser) status(browser, "loading", "Preparing the CPU dictation runtime…", 0);
-      await ensureTranscriptionRuntime(transcriptionCacheDir());
+      const executable = model.runtime === "cohere"
+        ? await ensureCohereRuntime(transcriptionCacheDir())
+        : await ensureTranscriptionRuntime(transcriptionCacheDir());
       if (!browser) return;
       await reportProgress();
+      if (generation !== modelGeneration) throw new Error("The dictation model changed");
       progressTimer = setInterval(() => void reportProgress(), 250);
-      await ensureTranscriptionServer(modelId);
+      await ensureTranscriptionServer(model, executable);
       if (!browser) return;
       upstream = new WebSocket(transcriptionSocketUrl);
       upstream.addEventListener("message", (event) => browser?.send(String(event.data)));

@@ -6,6 +6,10 @@ ARG TARGETARCH
 ARG NEMO_SPEECH_VERSION=0.1.0
 COPY packages/dictation/install-runtime.sh /tmp/install-transcription-runtime.sh
 RUN sh /tmp/install-transcription-runtime.sh "$TARGETARCH" "$NEMO_SPEECH_VERSION"
+COPY packages/dictation/requirements.txt /tmp/dictation-requirements.txt
+RUN apt-get update && apt-get install -y --no-install-recommends python3-venv \
+ && python3 -m venv /opt/cohere-transcribe \
+ && /opt/cohere-transcribe/bin/python -m pip install --no-cache-dir --only-binary=:all: -r /tmp/dictation-requirements.txt
 
 FROM ubuntu:26.04 AS deps
 ARG DEBIAN_FRONTEND=noninteractive
@@ -43,6 +47,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       gosu \
       libcap2-bin \
       openssh-client \
+      python3 \
       sudo \
       socat \
       util-linux \
@@ -52,6 +57,7 @@ COPY --from=bun-dist /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=bun-dist /usr/local/bin/bunx /usr/local/bin/bunx
 RUN setcap cap_net_bind_service=+ep /usr/local/bin/bun
 COPY --from=transcription-runtime /opt/nemo-speech /opt/nemo-speech
+COPY --from=transcription-runtime /opt/cohere-transcribe /opt/cohere-transcribe
 RUN ln -s /opt/nemo-speech/bin/nemo-speech /usr/local/bin/nemo-speech
 
 ENV NODE_ENV=production
