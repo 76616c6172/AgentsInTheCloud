@@ -208,7 +208,7 @@ export async function installNoxStackTarball(options: {
   }
 }
 
-async function loadInstalledSkills(dataDir?: string): Promise<InstalledSkill[]> {
+export async function loadInstalledSkills(dataDir?: string): Promise<InstalledSkill[]> {
   const liveDir = noxStackLiveDir(dataDir);
   const skillsDir = join(liveDir, "skills");
   if (!existsSync(skillsDir)) return [];

@@ -140,7 +140,11 @@ export async function moveAttachmentDraft(sourceDraftId: string, targetDraftId: 
   await rename(attachmentDraftDir(sourceDraftId), attachmentDraftDir(targetDraftId));
 }
 
-export async function deliverAttachmentDraft(workspaceId: string, draftId: string, attachmentIds?: string[]): Promise<DeliveredAttachments> {
+export function deliverAttachmentDraft(workspaceId: string, draftId: string, attachmentIds?: string[]): Promise<DeliveredAttachments> {
+  return deliverAttachmentDraftTo(async () => workspaceId, draftId, attachmentIds);
+}
+
+export async function deliverAttachmentDraftTo(ensureWorkspace: () => Promise<string>, draftId: string, attachmentIds?: string[]): Promise<DeliveredAttachments> {
   const staged = attachmentIds
     ? await Promise.all(attachmentIds.map(async (attachmentId) => {
       const attachment = await findStagedAttachment(draftId, attachmentId);
@@ -151,11 +155,13 @@ export async function deliverAttachmentDraft(workspaceId: string, draftId: strin
 
   const images: ImageRef[] = [];
   const attachmentNotes: string[] = [];
+  let workspaceId: string | undefined;
   for (const attachment of staged) {
     if (canInlineAttachmentImage(attachment)) {
       const data = await readFile(attachment.path);
       images.push({ mimeType: imageMimeByExtension[extensionOf(attachment.name)]!, data: data.toString("base64") });
     } else {
+      workspaceId ??= await ensureWorkspace();
       attachmentNotes.push(await deliverFileAttachment(workspaceId, attachment));
     }
   }

@@ -3,8 +3,12 @@ import { turboStream, turboStreamResponse } from "@agents-in-the-cloud/shared";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { hubHost } from "./bridge.ts";
-import { hubHostId, renderHubSurface } from "./render.ts";
-import type { HubRuntime } from "./runtime.ts";
+import { expandInstalledHubSkillCommand } from "@agents-in-the-cloud/nox-stack/server";
+import { agentAttachmentDraftId } from "@agents-in-the-cloud/prompt/server";
+import { ids } from "@agents-in-the-cloud/agent/server/render-context";
+import { listFileCompletions, renderFileCompletionMenu } from "@agents-in-the-cloud/agent/server/file-completions";
+import { hubHostId, renderHubFooter, renderHubSurface } from "./render.ts";
+import { hubRenderContext, hubWorkspaceSyntheticId, type HubRuntime } from "./runtime.ts";
 
 const jsonRecordSchema = Type.Record(Type.String(), Type.Unknown());
 
@@ -98,35 +102,65 @@ export function createHubRouteHandler(
       return await respondWithThread(request, runtime, threadId);
     }
 
+    const image = url.pathname.match(/^\/hub\/threads\/([^/]+)\/session-images\/([^/]+)\/(\d+)$/);
+    if (image && request.method === "GET") {
+      return (await getRuntime()).sessionImage(decodeURIComponent(image[1]!), decodeURIComponent(image[2]!), Number(image[3]));
+    }
+
+    const queue = url.pathname.match(/^\/hub\/threads\/([^/]+)\/queued-inputs\/([^/]+)\/(steer|cancel)$/);
+    if (queue && request.method === "POST") {
+      const submissionId = decodeURIComponent(queue[2]!);
+      const steer = queue[3] === "steer";
+      const changed = await (await getRuntime()).updateQueuedInput(decodeURIComponent(queue[1]!), submissionId, steer ? "steer" : "cancel");
+      return wantsJson(request) ? jsonResponse({ input: { submissionId, [steer ? "steered" : "cancelled"]: changed } }) : turboStreamResponse("");
+    }
+
+    const expand = url.pathname.match(/^\/hub\/threads\/([^/]+)\/completions\/slash-command-expand$/);
+    if (expand && request.method === "POST") {
+      const { text } = await readBody(request);
+      return new Response(await expandInstalledHubSkillCommand(text ?? ""));
+    }
+    const completions = url.pathname.match(/^\/hub\/threads\/([^/]+)\/completions$/);
+    if (completions && request.method === "GET") {
+      const { summary } = await (await getRuntime()).getThread(decodeURIComponent(completions[1]!));
+      const files = summary.containerId ? await listFileCompletions(summary.containerId, url.searchParams.get("q") ?? "", url.searchParams.get("mode") === "fuzzy" ? "fuzzy" : "direct") : [];
+      return response(renderFileCompletionMenu(files));
+    }
+
     const actionMatch = url.pathname.match(/^\/hub\/threads\/([^/]+)\/(messages|abort|model|thinking-level|project|rename|delete)$/);
     if (actionMatch && request.method === "POST") {
       const threadId = decodeURIComponent(actionMatch[1]!);
       const action = actionMatch[2]!;
       const runtime = await getRuntime();
-      const body = request.headers.get("content-type") ? await readBody(request) : {};
-
       if (action === "messages") {
-        const whenBusy = body.whenBusy === "steer" ? "steer" : "followUp";
-        await runtime.sendMessage(threadId, body.text ?? "", whenBusy);
+        const form = request.headers.get("content-type")?.includes("application/json") ? undefined : await request.formData();
+        if (form && form.get("attachmentDraft") !== agentAttachmentDraftId(hubWorkspaceSyntheticId, threadId)) return turboStreamResponse("", { status: 422 });
+        const body = form ? Object.fromEntries(form) : await readBody(request);
+        const requestId = body.requestId ?? crypto.randomUUID();
+        if (!Value.Check(Type.String({ pattern: "^[a-zA-Z0-9_-]{1,128}$" }), requestId)) return new Response("Invalid request ID", { status: 422 });
+        const whenBusy = body.whenBusy === "steer" || body.mode === "steer" ? "steer" : "followUp";
+        const submissionId = await runtime.sendMessage(threadId, String(body.text ?? ""), whenBusy, { requestId, attachmentIds: form?.getAll("attachment").map(String) });
         if (wantsJson(request)) return jsonResponse({ ok: true, threadId }, { status: 202 });
+        if (wantsStream(request)) return turboStreamResponse("", { headers: {
+          "x-agents-in-the-cloud-attachment-draft-consumed": "true",
+          "x-agents-in-the-cloud-submission-id": submissionId,
+        } });
         return await respondWithThread(request, runtime, threadId);
       }
+
+      const body = request.headers.get("content-type") ? await readBody(request) : {};
 
       if (action === "abort") {
         await runtime.stopThread(threadId);
         if (wantsJson(request)) return jsonResponse({ ok: true, threadId });
+        if (wantsStream(request)) return turboStreamResponse("");
         return await respondWithThread(request, runtime, threadId);
       }
 
-      if (action === "model") {
-        const thread = await runtime.configureThread(threadId, { modelRef: body.model });
+      if (action === "model" || action === "thinking-level") {
+        const thread = await runtime.configureThread(threadId, action === "model" ? { modelRef: body.model } : { thinkingLevel: body.thinkingLevel });
         if (wantsJson(request)) return jsonResponse({ thread });
-        return await respondWithThread(request, runtime, threadId);
-      }
-
-      if (action === "thinking-level") {
-        const thread = await runtime.configureThread(threadId, { thinkingLevel: body.thinkingLevel });
-        if (wantsJson(request)) return jsonResponse({ thread });
+        if (wantsStream(request)) return turboStreamResponse(turboStream("update", ids.stats(hubRenderContext(threadId)), await renderHubFooter(thread)));
         return await respondWithThread(request, runtime, threadId);
       }
 

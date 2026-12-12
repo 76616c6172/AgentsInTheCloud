@@ -110,7 +110,7 @@ export const agentsInTheCloudServerModule: WorkspaceModule = {
         throw new Error("Invalid Hub channel identifier");
       }
       const runtime = await getHubRuntime();
-      const threadId = identifier.params.threadId;
+      const threadId = identifier.params.agentId;
       if (!threadId) {
         await syncHubSidebarThreads(runtime);
         listener("");

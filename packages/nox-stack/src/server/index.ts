@@ -17,6 +17,7 @@ import { NoxStackConflictError, NoxStackUpdateManager, type NoxStackSnapshot } f
 export {
   expandInstalledHubSkillCommand,
   installNoxStackTarball,
+  loadInstalledSkills,
   noxStackContainerLivePath,
   noxStackLiveDir,
   readInstalledHubStackPrompt,

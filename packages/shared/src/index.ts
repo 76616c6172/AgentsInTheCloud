@@ -383,7 +383,7 @@ export function composerSubmitKey(event: Pick<KeyboardEvent, "key" | "metaKey" |
 
 export function isWorkspacePaneVisible(element: Element): boolean {
   const mount = element.closest(".workspace-detail-mount");
-  if (mount && !mount.classList.contains("visible")) return false;
+  if (mount && (!mount.classList.contains("visible") || mount.closest("[inert]"))) return false;
   const presentationPane = element.closest<HTMLElement>("[data-workspace-pane-role][data-workspace-pane-id]");
   if (presentationPane) {
     if (!presentationPane.classList.contains("is-active")) return false;

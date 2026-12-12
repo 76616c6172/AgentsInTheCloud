@@ -23,9 +23,9 @@ type SlashCommand = BuiltinSlashCommand | {
   argumentHint?: never;
 };
 
-export function slashCommands(templates: readonly PromptTemplate[], skills: readonly Pick<Skill, "name" | "description">[], mode: "builtin" | "cli" = "builtin", additionalCommands: readonly BuiltinSlashCommand[] = []): SlashCommand[] {
+export function slashCommands(templates: readonly PromptTemplate[], skills: readonly Pick<Skill, "name" | "description">[], mode: "builtin" | "cli" | "skills" = "builtin", additionalCommands: readonly BuiltinSlashCommand[] = []): SlashCommand[] {
   const commands: SlashCommand[] = [
-    ...builtinSlashCommands.filter((command) => (mode === "builtin" || command.trigger !== "/compact") && !additionalCommands.some(extra => extra.trigger === command.trigger)),
+    ...builtinSlashCommands.filter((command) => mode !== "skills" && (mode === "builtin" || command.trigger !== "/compact") && !additionalCommands.some(extra => extra.trigger === command.trigger)),
     ...additionalCommands,
     ...templates.filter((template) => template.trigger !== "/tree" && !additionalCommands.some(command => command.trigger === template.trigger)).map((template) => ({
       kind: "prompt-template" as const,
@@ -44,7 +44,7 @@ export function slashCommands(templates: readonly PromptTemplate[], skills: read
   ];
 }
 
-export function renderSlashCommandCatalog(templates: readonly PromptTemplate[], skills: readonly Pick<Skill, "name" | "description">[], mode: "builtin" | "cli" = "builtin", additionalCommands: readonly BuiltinSlashCommand[] = []): string {
+export function renderSlashCommandCatalog(templates: readonly PromptTemplate[], skills: readonly Pick<Skill, "name" | "description">[], mode: "builtin" | "cli" | "skills" = "builtin", additionalCommands: readonly BuiltinSlashCommand[] = []): string {
   const commands = slashCommands(templates, skills, mode, additionalCommands);
   const promptTemplateButtons = templates.filter((template) => template.composerButton && !additionalCommands.some(command => command.trigger === template.trigger)).map((template) => {
     const shortcut = template.shortcut;

@@ -55,21 +55,11 @@ function closeMobileDrawer(root: Element | null): void {
 
 export function createHubController(Controller: WorkspaceClientControllerConstructor) {
   return class NoxHubController extends Controller {
-    static targets = ["scroll", "transcript", "input"];
     static values = { threadId: String, location: String };
     declare readonly element: HTMLElement;
-    declare readonly hasScrollTarget: boolean;
-    declare readonly scrollTarget: HTMLElement;
-    declare readonly hasTranscriptTarget: boolean;
-    declare readonly transcriptTarget: HTMLElement;
-    declare readonly hasInputTarget: boolean;
-    declare readonly inputTarget: HTMLTextAreaElement;
     declare readonly threadIdValue: string;
     declare readonly locationValue: string;
 
-    private subscription?: CableSubscription;
-    private observer?: MutationObserver;
-    private pinnedToBottom = true;
     private returnUrl = "/";
 
     connect(): void {
@@ -92,30 +82,9 @@ export function createHubController(Controller: WorkspaceClientControllerConstru
       document.addEventListener("click", this.outsideClick, true);
       this.element.addEventListener("click", this.onClick);
       window.addEventListener("popstate", this.historyChanged);
-
-      if (this.hasScrollTarget) {
-        this.scrollTarget.addEventListener("scroll", this.onScroll, { passive: true });
-        this.scrollToBottom();
-      }
-      if (this.hasTranscriptTarget) {
-        this.observer = new MutationObserver(() => {
-          if (this.pinnedToBottom) this.scrollToBottom();
-        });
-        this.observer.observe(this.transcriptTarget, { childList: true, subtree: true, characterData: true });
-      }
-
-      this.subscribeThread();
-      if (this.hasInputTarget && !window.matchMedia("(pointer: coarse)").matches) {
-        requestAnimationFrame(() => this.inputTarget.focus({ preventScroll: true }));
-      }
     }
 
     disconnect(): void {
-      this.subscription?.unsubscribe();
-      this.subscription = undefined;
-      this.observer?.disconnect();
-      this.observer = undefined;
-      if (this.hasScrollTarget) this.scrollTarget.removeEventListener("scroll", this.onScroll);
       document.removeEventListener("workspace-selection:before-select", this.beforeWorkspaceSelect);
       document.removeEventListener("agents-in-the-cloud:workspace-pane-changed", this.onWorkspacePaneChanged);
       document.removeEventListener("click", this.outsideClick, true);
@@ -136,25 +105,6 @@ export function createHubController(Controller: WorkspaceClientControllerConstru
         workspace.removeAttribute("aria-hidden");
       }
       document.dispatchEvent(new Event("agents-in-the-cloud:workspace-pane-visible"));
-    }
-
-    private subscribeThread(): void {
-      this.subscription?.unsubscribe();
-      const cable = window.AgentsInTheCloudCable;
-      if (!cable || !this.threadIdValue) return;
-      const identifier = CableTopics.module("nox-hub", hubWorkspaceId, { threadId: this.threadIdValue });
-      this.subscription = cable.subscribe(identifier, { shownIn: this.element });
-    }
-
-    private readonly onScroll = (): void => {
-      if (!this.hasScrollTarget) return;
-      const el = this.scrollTarget;
-      this.pinnedToBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
-    };
-
-    private scrollToBottom(): void {
-      if (!this.hasScrollTarget) return;
-      this.scrollTarget.scrollTop = this.scrollTarget.scrollHeight;
     }
 
     close(event?: Event): void {
@@ -203,31 +153,6 @@ export function createHubController(Controller: WorkspaceClientControllerConstru
       if (event.key !== "Escape" || event.defaultPrevented || this.element.querySelector(":popover-open, dialog[open]")) return;
       event.preventDefault();
       this.close();
-    }
-
-    inputKeydown(event: KeyboardEvent): void {
-      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-      event.preventDefault();
-      const form = this.inputTarget.form;
-      if (!form || !this.inputTarget.value.trim()) return;
-      form.requestSubmit();
-    }
-
-    resizeInput(): void {
-      if (!this.hasInputTarget) return;
-      const el = this.inputTarget;
-      el.style.height = "auto";
-      el.style.height = `${Math.min(220, Math.max(44, el.scrollHeight))}px`;
-    }
-
-    afterSubmit(): void {
-      if (!this.hasInputTarget) return;
-      this.pinnedToBottom = true;
-      requestAnimationFrame(() => {
-        if (!this.hasInputTarget) return;
-        this.inputTarget.value = "";
-        this.resizeInput();
-      });
     }
 
     private readonly beforeWorkspaceSelect = (): void => {

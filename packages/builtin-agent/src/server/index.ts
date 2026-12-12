@@ -19,6 +19,8 @@ export { withStreamSimple } from "./durable-models.ts";
 export { registerBuiltinAgentIntegration, type BuiltinAgentIntegration, type BackgroundActivitySource } from "./integrations.ts";
 export { childAgentTranscriptHtml, stopChildAgent } from "./background.ts";
 export { durableViewState, projectDurableTranscript } from "./durable-transcript.ts";
+export { cancelDurableInput, steerDurableInput, submitConversationInput } from "./durable-input.ts";
+export { durableImageEndpoint } from "./durable-images.ts";
 export { WorkspaceAdmission, WorkspaceStops, DurableTaskAdmissions, assertDurableToolAdmission, commitDurableStop, markGatedDurableWork, settleStoppedDurableWork } from "./durable-lifecycle.ts";
 export { durableWorkspaceOwner } from "./runtime.ts";
 export { hasAvailableBuiltinAgentModel } from "./model-state.ts";

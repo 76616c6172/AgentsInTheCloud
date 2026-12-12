@@ -35,17 +35,26 @@ interface AgentPaneState {
   regions(): readonly LiveRegion[];
 }
 
-export async function renderAgentPane(ctx: AgentRenderContext, agent: Pick<WorkspaceAgentInfo, "agentId">, state: AgentPaneState, presentation: { moduleChannel?: string; notifications?: boolean; background?: boolean; initialPromptDraft?: boolean } = {}): Promise<WorkspaceAgentPane> {
+interface AgentPanePresentation {
+  moduleChannel?: string;
+  notifications?: boolean;
+  background?: boolean;
+  initialPromptDraft?: boolean;
+  standalone?: boolean;
+  transcriptIntroHtml?: string;
+}
+
+export async function renderAgentPane(ctx: AgentRenderContext, agent: Pick<WorkspaceAgentInfo, "agentId">, state: AgentPaneState, presentation: AgentPanePresentation = {}): Promise<WorkspaceAgentPane> {
   const key = agentKey(agent.agentId);
   const draftId = agentAttachmentDraftId(ctx.workspaceId, ctx.agentId);
   const attachments = state.readOnly ? [] : await listStagedAttachments(draftId);
   const initialPromptDraft = state.readOnly || presentation.initialPromptDraft === false ? undefined : await readInitialPromptDraft(ctx.workspaceId, ctx.agentId);
   const initialText = initialPromptDraft?.prompt;
   const attachRowId = ids.attachRow(ctx);
-  const html = `<section id="${domId("agent_pane", ctx.workspaceId, agent.agentId)}" data-turbo-permanent class="agent-pane builtin-agent-shell" data-agent-source="${escapeHtml(key)}">
+  const html = `<section id="${domId("agent_pane", ctx.workspaceId, agent.agentId)}" ${presentation.standalone ? "" : "data-turbo-permanent"} class="agent-pane builtin-agent-shell" data-agent-source="${escapeHtml(key)}">
     <div class="agent-pane agent-composer-pane" id="${ids.pane(ctx)}"
       ${state.readOnly ? "" : `data-controller="agent-pane agent-attachments agent-composer composer-focus agent-background transcript-quote ${dictationComposerController}"
-      data-dictation-composer-workspace-id-value="${escapeHtml(ctx.workspaceId)}"
+      ${presentation.standalone ? "" : `data-dictation-composer-workspace-id-value="${escapeHtml(ctx.workspaceId)}"`}
       data-agent-composer-open-on-create-value="true"
       data-agent-pane-workspace-id-value="${escapeHtml(ctx.workspaceId)}"
       data-agent-pane-agent-id-value="${escapeHtml(ctx.agentId)}"
@@ -57,7 +66,7 @@ export async function renderAgentPane(ctx: AgentRenderContext, agent: Pick<Works
       <div class="agent-transcript-region">
         ${presentation.background === false ? "" : renderBackgroundControl(ctx)}
         <div class="agent-transcript" tabindex="0" role="region" aria-label="Agent transcript" data-agent-pane-target="transcript">
-          <div class="agent-transcript-surface"><div class="agent-transcript-content" id="${ids.transcript(ctx)}" data-agent-pane-target="transcriptContent"></div></div>
+          <div class="agent-transcript-surface">${presentation.transcriptIntroHtml ?? ""}<div class="agent-transcript-content" id="${ids.transcript(ctx)}" data-agent-pane-target="transcriptContent"></div></div>
         </div>
         ${state.readOnly ? "" : `${renderFloatingStack({ openComposer: renderOpenComposerButton(), followLatest: renderFollowLatestButton('data-agent-pane-target="transcriptEnd" data-action="agent-pane#scrollToTranscriptEnd"') })}${renderTranscriptQuoteAction()}`}
       </div>

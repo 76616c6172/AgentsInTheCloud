@@ -23,7 +23,8 @@ import { suggestAgentSlug } from "@agents-in-the-cloud/agent/server/slug-suggest
 import type { AgentRenderContext } from "@agents-in-the-cloud/agent/server/render-context";
 import { renderModelContextDetailFrame, renderTranscriptItemDetailFrame, type AgentModelContextView } from "@agents-in-the-cloud/agent/server/render-transcript";
 import { findTranscriptItem, type TranscriptItem } from "@agents-in-the-cloud/agent/server/transcript";
-import { durableViewState, projectDurableTranscript } from "@agents-in-the-cloud/builtin-agent";
+import { cancelDurableInput, durableImageEndpoint, durableViewState, projectDurableTranscript, steerDurableInput, submitConversationInput } from "@agents-in-the-cloud/builtin-agent";
+import { agentAttachmentDraftId, deliverAttachmentDraftTo, removeAttachmentDraft, removeStagedAttachments } from "@agents-in-the-cloud/prompt/server";
 import { LiveTranscriptRenderer, StreamingTexts } from "@agents-in-the-cloud/builtin-agent/server/render-live-transcript";
 import { createPiModelRuntime, modelRefValue, parseModelRef, type ModelRef } from "@agents-in-the-cloud/llm/server";
 import { createLivePresentation, type LiveRegion, type LiveRegionDigests, type LiveSubscription } from "@agents-in-the-cloud/shared";
@@ -242,6 +243,7 @@ export class HubRuntime {
 
   private constructor(
     private readonly harness: Harness,
+    private readonly models: Awaited<ReturnType<typeof createPiModelRuntime>>,
     private readonly releaseLock: () => Promise<void>,
     private readonly dataDir: string,
     private readonly containerPool: HubContainerPool,
@@ -301,7 +303,7 @@ export class HubRuntime {
         await storage.close(BACKGROUND_CONTEXT);
         throw error;
       }
-      const runtime = new HubRuntime(harness, release, dataDir, containerPool, getHost, options.renderThreadControls ?? (() => []));
+      const runtime = new HubRuntime(harness, models, release, dataDir, containerPool, getHost, options.renderThreadControls ?? (() => []));
       runtimeRef = runtime;
       await runtime.hydrateThreadMap();
       if (options.warmSpare !== false) containerPool.warmSpareInBackground();
@@ -523,8 +525,7 @@ export class HubRuntime {
     let pending = this.presentations.get(record.threadId);
     if (!pending) {
       pending = (async () => {
-        const conversation = await this.harness.conversation(record.durableId, BACKGROUND_CONTEXT);
-        if (!conversation) throw new AgentsInTheCloudCoreError("agent_not_found", `Hub conversation missing for thread: ${record.threadId}`);
+        const conversation = await this.conversationFor(record);
         return await HubThreadPresentation.attach(
           conversation,
           record.threadId,
@@ -562,13 +563,32 @@ export class HubRuntime {
     return presentation.detailFrame(key);
   }
 
-  async sendMessage(threadId: string, text: string, whenBusy: "followUp" | "steer" = "followUp"): Promise<void> {
-    const trimmed = text.trim();
-    if (!trimmed) throw new AgentsInTheCloudCoreError("invalid_arguments", "Enter a prompt");
-    const record = await this.requireRecord(threadId);
-    await this.presentationFor(record);
+  private async conversationFor(record: HubThreadRecord): Promise<Conversation> {
     const conversation = await this.harness.conversation(record.durableId, BACKGROUND_CONTEXT);
-    if (!conversation) throw new AgentsInTheCloudCoreError("agent_not_found", `Hub conversation missing: ${threadId}`);
+    if (!conversation) throw new AgentsInTheCloudCoreError("agent_not_found", `Hub conversation missing for thread: ${record.threadId}`);
+    return conversation;
+  }
+
+  async sessionImage(threadId: string, entryId: string, index: number): Promise<Response> {
+    const conversation = await this.conversationFor(await this.requireRecord(threadId));
+    return durableImageEndpoint(conversation, entryId, index, BACKGROUND_CONTEXT);
+  }
+
+  async updateQueuedInput(threadId: string, submissionId: string, action: "steer" | "cancel"): Promise<boolean> {
+    const conversation = await this.conversationFor(await this.requireRecord(threadId));
+    const update = action === "steer" ? steerDurableInput : cancelDurableInput;
+    return update(this.harness, conversation, submissionId, BACKGROUND_CONTEXT);
+  }
+
+  async sendMessage(threadId: string, text: string, whenBusy: "followUp" | "steer" = "followUp", options: { requestId?: string; attachmentIds?: string[] } = {}): Promise<string> {
+    const { requestId = crypto.randomUUID(), attachmentIds = [] } = options;
+    const trimmed = text.trim();
+    if (!trimmed && !attachmentIds.length) throw new AgentsInTheCloudCoreError("invalid_arguments", "Write a prompt or attach a file");
+    const record = await this.requireRecord(threadId);
+    const existing = await this.harness.commit(tx => tx.submissionByRequest(record.durableId, requestId), BACKGROUND_CONTEXT);
+    if (existing) return String(existing.id);
+    await this.presentationFor(record);
+    const conversation = await this.conversationFor(record);
 
     const agent = await conversation.agent(BACKGROUND_CONTEXT);
     if (!agent.model) {
@@ -586,19 +606,20 @@ export class HubRuntime {
       if (target) target.updatedAt = Date.now();
     }, BACKGROUND_CONTEXT);
 
-    const expandedText = await expandInstalledHubSkillCommand(trimmed, this.dataDir);
-    await conversation.submit({
-      type: "input",
-      requestId: crypto.randomUUID(),
-      content: [{ type: "text", text: expandedText }],
-      whenBusy,
-    }, BACKGROUND_CONTEXT);
+    const draft = agentAttachmentDraftId(hubWorkspaceSyntheticId, threadId);
+    const { images, attachmentNotes } = await deliverAttachmentDraftTo(() => this.containerPool.ensureThreadContainer(threadId), draft, attachmentIds);
+    const submission = await submitConversationInput(conversation, this.models, {
+      requestId, text: trimmed, whenBusy, attachmentNotes,
+      images: images.map(image => ({ type: "image", ...image })),
+    }, BACKGROUND_CONTEXT, text => expandInstalledHubSkillCommand(text, this.dataDir));
+    await removeStagedAttachments(draft, attachmentIds);
 
-    if (record.untitled && !this.naming.has(threadId)) {
+    if (trimmed && record.untitled && !this.naming.has(threadId)) {
       this.naming.add(threadId);
       void this.autoNameThread(threadId, trimmed, this.lastUsedModel).finally(() => { this.naming.delete(threadId); });
     }
     this.emitStatus();
+    return String(submission.id);
   }
 
   private async autoNameThread(threadId: string, prompt: string, model?: ModelRef): Promise<void> {
@@ -701,6 +722,7 @@ export class HubRuntime {
     }
     this.busyThreads.delete(threadId);
     this.attentionThreads.delete(threadId);
+    await removeAttachmentDraft(agentAttachmentDraftId(hubWorkspaceSyntheticId, threadId));
     await this.containerPool.releaseThreadContainer(threadId).catch((error) => {
       console.error(`Could not release container for Hub thread ${threadId}`, error);
     });

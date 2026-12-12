@@ -4,39 +4,31 @@ import { Icons } from "@agents-in-the-cloud/design-system/icons";
 import { popupHtml } from "@agents-in-the-cloud/design-system/popup";
 import { ids } from "@agents-in-the-cloud/agent/server/render-context";
 import { LiveTranscriptRenderer } from "@agents-in-the-cloud/builtin-agent/server/render-live-transcript";
-import { renderSharedComposerSelections } from "@agents-in-the-cloud/llm/server";
+import { renderAgentPane, renderAgentPaneComposerFooter, renderPromptActions } from "@agents-in-the-cloud/builtin-agent/server/render-composer";
+import { renderSlashCommandCatalog } from "@agents-in-the-cloud/agent/server/slash-commands";
+import { loadInstalledSkills } from "@agents-in-the-cloud/nox-stack/server";
 import { noxCheckIconHtml, noxFolderIconHtml } from "@agents-in-the-cloud/nox-projects/server";
 import { domId, escapeHtml, placeLiveRegions, workspaceModuleModalFrameId, type LiveRegion } from "@agents-in-the-cloud/shared";
 import type { HubProjectSummary, HubTemplateSummary, HubWorkspaceSummary } from "./bridge.ts";
 import { hubModelOptionsFor } from "./model-selection.ts";
-import type { HubThreadSnapshot } from "./runtime.ts";
+import { hubRenderContext, type HubThreadSnapshot, type HubThreadSummary } from "./runtime.ts";
 
 export const hubHostId = "nox_hub_host";
-export const hubComposerActionsId = (threadId: string) => domId("nox_hub_actions", threadId);
 
 export const noxHubIconHtml = '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="8.5" ry="3.2" transform="rotate(-24 12 12)"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/></svg>';
 
-export function renderHubComposerControlsInner(threadId: string, busy: boolean): string {
-  const send = buttonHtml({
-    type: "submit",
-    variant: "primary",
-    content: { kind: "caption", caption: busy ? "Queue" : "Send" },
-    attributesHtml: `form="${escapeHtml(domId("nox_hub_composer_form", threadId))}"`,
-  });
-  const stop = busy
-    ? `<form class="nox-hub-stop-form" method="post" action="/hub/threads/${encodeURIComponent(threadId)}/abort" data-turbo-stream="true">
-        ${buttonHtml({ type: "submit", variant: "secondary", content: { kind: "caption", caption: "Stop" } })}
-      </form>`
-    : "";
-  return `${stop}${send}`;
-}
-
-export function renderHubComposerControls(threadId: string, busy: boolean): string {
-  return `<div id="${hubComposerActionsId(threadId)}" class="nox-hub-composer-actions">${renderHubComposerControlsInner(threadId, busy)}</div>`;
-}
-
 export function hubComposerControlRegions(threadId: string, busy: boolean): LiveRegion[] {
-  return [{ target: hubComposerActionsId(threadId), html: renderHubComposerControlsInner(threadId, busy) }];
+  const ctx = hubRenderContext(threadId);
+  return [{ target: ids.actions(ctx), html: renderPromptActions(ctx, busy, busy, "followUp") }];
+}
+
+export async function renderHubFooter(summary: HubThreadSummary): Promise<string> {
+  const { models, thinkingLevels } = await hubModelOptionsFor(summary.model ?? null);
+  return renderAgentPaneComposerFooter(hubRenderContext(summary.threadId), {
+    models, thinkingLevels, thinkingLevel: summary.thinkingLevel ?? thinkingLevels[0] ?? "",
+    modelName: summary.model?.id, connectedProvider: models.some(model => model.available),
+    compactAvailable: false, contextPercent: null, inputTokens: null, outputTokens: null, cost: null,
+  });
 }
 
 function renderEmptyWelcome(templates: readonly HubTemplateSummary[], workspaces: readonly HubWorkspaceSummary[]): string {
@@ -118,20 +110,7 @@ export async function renderHubSurface(options: {
   const { active, projects, templates, workspaces } = options;
   const { summary, items, modelContext, ctx } = active;
   const threadId = summary.threadId;
-  const { models, thinkingLevels } = await hubModelOptionsFor(summary.model ?? null);
-
-  const modelFormId = domId("nox_hub_model_form", threadId);
-  const thinkingFormId = domId("nox_hub_thinking_form", threadId);
-  const composerFormId = domId("nox_hub_composer_form", threadId);
-  const selectionsHtml = renderSharedComposerSelections({
-    modelFormId,
-    thinkingLevelFormId: thinkingFormId,
-    models,
-    thinkingLevels,
-    selectedThinkingLevel: summary.thinkingLevel ?? thinkingLevels[0] ?? "",
-    autosubmitThinking: true,
-    connectedProvider: models.some((model) => model.available),
-  });
+  const [footer, skills] = await Promise.all([renderHubFooter(summary), loadInstalledSkills()]);
 
   const desktopSidebarButton = buttonHtml({
     type: "button",
@@ -160,9 +139,19 @@ export async function renderHubSurface(options: {
   const scopedTemplates = summary.projectId ? templates.filter((tpl) => tpl.projectId === summary.projectId) : templates;
   const welcomeHtml = items.length ? "" : renderEmptyWelcome(scopedTemplates, scopedWorkspaces);
   const projectScopeHtml = renderHubProjectScopeSelector(threadId, summary.projectId, projects);
+  const regions = [
+    new LiveTranscriptRenderer().renderTranscript(ctx, items, modelContext),
+    ...hubComposerControlRegions(threadId, summary.busy),
+    { target: ids.stats(ctx), html: footer },
+    { target: ids.completionCatalog(ctx), html: renderSlashCommandCatalog([], skills, "skills") },
+  ];
+  const pane = await renderAgentPane(ctx, { agentId: threadId }, { regions: () => regions }, {
+    moduleChannel: "nox-hub", notifications: false, background: false, initialPromptDraft: false,
+    standalone: true, transcriptIntroHtml: welcomeHtml,
+  });
 
   const shell = `<section id="nox_hub_surface" class="nox-hub-surface" data-controller="nox-hub" data-nox-hub-thread-id-value="${escapeHtml(threadId)}" data-nox-hub-location-value="${escapeHtml(threadUrl)}" data-action="keydown->nox-hub#keydown">
-    <div class="nox-hub-main">
+    <div class="nox-hub-main" data-workspace-pane-role="agent" data-workspace-agent-created="${items.length === 0}">
       <header class="nox-hub-header">
         <div class="nox-hub-header-left">
           ${desktopSidebarButton}
@@ -174,27 +163,9 @@ export async function renderHubSurface(options: {
           ${projectScopeHtml}
         </div>
       </header>
-      <div class="nox-hub-scroll" data-nox-hub-target="scroll">
-        ${welcomeHtml}
-        <div id="${ids.transcript(ctx)}" class="nox-hub-transcript agent-transcript" data-nox-hub-target="transcript"></div>
-      </div>
-      <div class="nox-hub-composer-wrap">
-        <form id="${escapeHtml(modelFormId)}" method="post" action="/hub/threads/${encodeURIComponent(threadId)}/model" data-turbo-stream="true" hidden></form>
-        <form id="${escapeHtml(thinkingFormId)}" method="post" action="/hub/threads/${encodeURIComponent(threadId)}/thinking-level" data-turbo-stream="true" hidden></form>
-        <form id="${escapeHtml(composerFormId)}" class="nox-hub-composer-form" method="post" action="/hub/threads/${encodeURIComponent(threadId)}/messages" data-turbo-stream="true" data-action="submit->nox-hub#afterSubmit">
-          <div class="composer-surface nox-hub-composer-surface">
-            <textarea class="composer-input nox-hub-composer-input" name="text" rows="2" placeholder="Ask Hub to launch, inspect, or coordinate threads…" aria-label="Message Hub" data-nox-hub-target="input" data-action="keydown->nox-hub#inputKeydown input->nox-hub#resizeInput"></textarea>
-            <div class="nox-hub-composer-footer">
-              <div class="nox-hub-composer-selections">${selectionsHtml}</div>
-              ${renderHubComposerControls(threadId, summary.busy)}
-            </div>
-          </div>
-        </form>
-      </div>
+      ${pane.html}
     </div>
   </section>`;
 
-  if (!items.length) return shell;
-  const renderer = new LiveTranscriptRenderer();
-  return placeLiveRegions(shell, [renderer.renderTranscript(ctx, items, modelContext)], "nox_hub_surface");
+  return placeLiveRegions(shell, regions, ids.pane(ctx));
 }

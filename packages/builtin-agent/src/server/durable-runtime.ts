@@ -11,9 +11,9 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { contentText, getSupportedThinkingLevels, type SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { UserEntry, LiveDoc, InboxDoc, AgentDoc, UsageDoc, ProviderDoc, defineDoc, type Cursor, type EntryId, type EntryRecord, type EntryDraft, type AgentChange, type Conversation, type ConversationId, type ConversationView, type HarnessOptions, type LiveState } from "@earendil-works/pi-durable";
 import { createDurableHarnessOptions, prepareDurableAgent, type DurableHarnessOptions } from "./durable-assembly.ts";
-import { durableQueueResumeEntry, durableStopScope, commitDurableStop, markGatedDurableWork, settleStoppedDurableWork, WorkspaceAdmission, WorkspaceStops } from "./durable-lifecycle.ts";
+import { durableStopScope, commitDurableStop, markGatedDurableWork, settleStoppedDurableWork, WorkspaceAdmission, WorkspaceStops } from "./durable-lifecycle.ts";
 import { durableImageEndpoint } from "./durable-images.ts";
-import { submitDurableInput, type DurableInput } from "./durable-input.ts";
+import { cancelDurableInput, steerDurableInput, submitDurableInput, type DurableInput } from "./durable-input.ts";
 import { openDurableWorkspace, WorkspaceAgents, type DurableAgentRecord } from "./durable-workspace.ts";
 import { expandWorkspaceSkillCommand } from "@agents-in-the-cloud/agent/server/skills";
 import type { WorkspaceAgentToolOptions } from "@agents-in-the-cloud/agent/server/tools";
@@ -466,35 +466,18 @@ export async function openDurableAgentRuntime(
         });
       },
       cancelQueuedInput(submissionId: string) {
-        return command(async () => {
-          const inbox = await harness.snapshot(InboxDoc, conversation.id, context);
-          const input = inbox?.items.find(item => String(item.id) === submissionId && item.mode !== "write");
-          return input ? await harness.abortSubmission(input.id, context, conversation.id) === "aborted" : false;
-        });
+        return command(() => cancelDurableInput(harness, conversation, submissionId, context));
       },
       /**
        * Promote a queued follow-up to steering in place, keeping its submission and queue position. A turn that ends in
        * an error leaves its queue behind on an idle agent; there, this resumes the queue from its start instead.
        */
       steerQueuedInput(submissionId: string) {
-        return command(async () => {
-          const outcome = await harness.commit(async tx => {
-            const input = (await tx.doc(InboxDoc, conversation.id)).items.find(item => String(item.id) === submissionId);
-            if (!input || input.mode === "write") return "gone";
-            if (!(await tx.doc(LiveDoc, conversation.id)).run) return "stranded";
-            if (input.mode !== "followUp") return "gone";
-            input.mode = "steer";
-            return "steered";
-          }, context);
-          if (outcome === "gone") return false;
-          if (outcome === "stranded") {
-            await load.validateModel((await conversation.agent(context)).model);
-            await readyForExecution();
-            assertAdmission();
-            await conversation.submit({ type: "write", entry: { kind: durableQueueResumeEntry.kind, model: [] } }, context);
-          }
-          return true;
-        });
+        return command(() => steerDurableInput(harness, conversation, submissionId, context, async () => {
+          await load.validateModel((await conversation.agent(context)).model);
+          await readyForExecution();
+          assertAdmission();
+        }));
       },
       abortTool(callId: string, note?: string) {
         return command(async () => {

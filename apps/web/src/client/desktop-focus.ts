@@ -249,7 +249,7 @@ export class DesktopFocus {
     }
     const hubSurface = this.shell.querySelector<HTMLElement>(hub);
     if (hubSurface) {
-      if (pane === "agent") focus(hubSurface.querySelector<HTMLElement>(".nox-hub-composer-input") ?? hubSurface);
+      if (pane === "agent") focus(this.control(hubSurface, pane) ?? hubSurface.querySelector<HTMLElement>('[data-agent-composer-target="opener"]')!);
       return;
     }
     const selector = `[data-workspace-pane-role="${pane}"]`;
