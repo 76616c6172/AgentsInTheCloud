@@ -11,6 +11,7 @@ interface TranscriptGeometry {
 }
 
 export const transcriptExpandEvent = "agent-transcript:expand";
+const endTolerance = 2;
 
 /** Show the end of the answer, scrolling back only as far as its prompt requires.
  * A prompt taller than the viewport opens at its beginning instead. */
@@ -167,7 +168,6 @@ export class TranscriptNavigation {
   }
 
   private renderMode(): void {
-    this.latestButton.hidden = this.following;
     this.transcript.dataset.following = String(this.following);
   }
 
@@ -277,6 +277,7 @@ export class TranscriptNavigation {
       }
     }
     this.reserve(geometry);
+    this.latestButton.hidden = this.following || geometry.latestTop - this.transcript.scrollTop <= endTolerance;
     this.rememberReadingPosition();
   }
 
@@ -334,7 +335,7 @@ export class TranscriptNavigation {
     this.lastDistanceToEnd = distanceToEnd;
     // Reaching the end by going there resumes following; scroll-to-bottom shows only away from it.
     // A scroll event from showing the pane must not override its pending selection position.
-    if (towardEnd && !this.following && !this.pendingPosition && !this.motionFrame && distanceToEnd <= 2) {
+    if (towardEnd && !this.following && !this.pendingPosition && !this.motionFrame && distanceToEnd <= endTolerance) {
       this.following = true;
       this.renderMode();
     }
