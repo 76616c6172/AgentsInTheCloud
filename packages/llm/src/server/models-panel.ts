@@ -2,7 +2,7 @@ import { cliModelConnection, cliModelConnections } from "./cli-connections.ts";
 import { disclosureHtml } from "@agents-in-the-cloud/design-system/disclosure";
 import { connectCustomOpenAIEndpoint, customOpenAIProtocols, customOpenAIDefaults, CustomEndpointInputError, type CustomOpenAIProtocol, type CustomOpenAIEndpointInput } from "./custom-openai-endpoint.ts";
 import { availableProviderModels } from "./known-model-provider-incorrectness.ts";
-import { isNoxModelProvider } from "./nox-model-providers.ts";
+import { isModalProvider } from "./nox-model-providers.ts";
 import { listAccounts, providerLabel, sortByPopularity, type Account } from "./accounts.ts";
 import { modelUnavailableReason, providerAvailability } from "./provider-availability.ts";
 import { providerUsageFrameId, supportedUsageProviders } from "./provider-usage.ts";
@@ -62,7 +62,7 @@ function providerChoices(runtime: Runtime): ProviderChoice[] {
   return sortByPopularity([...runtime.getProviders().map((provider) => ({
     provider: provider.id,
     label: providerLabel(provider),
-    methods: [provider.auth.oauth && "oauth", (provider.auth.apiKey?.login || isNoxModelProvider(provider.id)) && "api_key"].filter((method): method is AuthMethod => Boolean(method)),
+    methods: [provider.auth.oauth && "oauth", (provider.auth.apiKey?.login || isModalProvider(provider.id)) && "api_key"].filter((method): method is AuthMethod => Boolean(method)),
   })), ...cliModelConnections().map(connection => ({ provider: connection.id, label: connection.label, methods: ["oauth" as const] }))]);
 }
 
@@ -357,6 +357,7 @@ function renderConnectionMethods(provider: ProviderChoice, host: ModelsHost): st
   });
 }
 function apiKeyConnectionHint(provider: string): string {
+  if (isModalProvider(provider)) return "<p>Paste your Modal proxy token ID and secret separated by a dot: <code>wk-….ws-…</code></p>";
   return provider === "google"
     ? '<p>Paste a Gemini API key from <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noreferrer">Google AI Studio</a>.</p>'
     : "";

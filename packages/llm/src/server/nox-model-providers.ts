@@ -28,7 +28,7 @@ const astra62ImageResize = {
   jpegQuality: 80,
 };
 
-export const noxModelProviders: JsonObject = {
+const modalProviders: JsonObject = {
   modal: {
     name: "Modal · DeepSeek",
     baseUrl: "https://76616c6172--ep-pal-deepseek-v4-1-flash-server.us-west.modal.direct/v1",
@@ -62,6 +62,26 @@ export const noxModelProviders: JsonObject = {
       cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 },
     }],
   },
+  "modal-glm": {
+    name: "Modal · GLM-5.4",
+    baseUrl: "https://76616c6172--ep-glm-5-4-server.us-west.modal.direct/v1",
+    api: "openai-completions",
+    authHeader: true,
+    compat: modalCompat,
+    models: [{
+      id: "zai-org/GLM-5.4",
+      name: "GLM-5.4 · Modal",
+      reasoning: true,
+      input: ["text"],
+      contextWindow: 1048576,
+      maxTokens: 8192,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    }],
+  },
+};
+
+export const noxModelProviders: JsonObject = {
+  ...modalProviders,
   google: {
     models: [{
       id: "gemini-4-neon",
@@ -157,8 +177,6 @@ export const noxModelProviders: JsonObject = {
   },
 };
 
-const noxApiKeyProviders = new Set(["modal", "modal-kimi"]);
-
-export function isNoxModelProvider(provider: string): boolean {
-  return noxApiKeyProviders.has(provider);
+export function isModalProvider(provider: string): boolean {
+  return Object.hasOwn(modalProviders, provider);
 }

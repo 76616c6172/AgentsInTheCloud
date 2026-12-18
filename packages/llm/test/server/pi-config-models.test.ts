@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCustomModelsJson, getEnabledModels, loginPiOAuthProvider, setCustomModelsJson, setEnabledModels, validateModelProviderApiKey } from "../../src/server/pi-config-models.ts";
-import { isNoxModelProvider } from "../../src/server/nox-model-providers.ts";
+import { isModalProvider } from "../../src/server/nox-model-providers.ts";
 import { updateJsonSettings } from "@agents-in-the-cloud/core/json-settings";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 let dataDir: string;
@@ -96,6 +96,29 @@ describe("custom Pi model configuration", () => {
     for (const model of official.getModels()) expect(runtime.getModel(model.provider, model.id)).toEqual(model);
   });
 
+  test("ships GLM-5.4 as a separately authenticated Modal model for Pi", async () => {
+    await setCustomModelsJson("");
+    const modelsPath = join(dataDir, "pi-config", "models.json");
+    const runtime = await ModelRuntime.create({ modelsPath, authPath: join(dataDir, "pi-config", "auth.json"), allowModelNetwork: false, refreshOnCreate: false });
+    expect(isModalProvider("modal")).toBe(true);
+    expect(isModalProvider("modal-kimi")).toBe(true);
+    expect(isModalProvider("modal-glm")).toBe(true);
+    expect(runtime.getModel("modal-glm", "zai-org/GLM-5.4")).toMatchObject({
+      name: "GLM-5.4 · Modal",
+      api: "openai-completions",
+      baseUrl: "https://76616c6172--ep-glm-5-4-server.us-west.modal.direct/v1",
+      compat: { maxTokensField: "max_tokens", supportsDeveloperRole: false },
+    });
+    expect(runtime.getProviderAuthStatus("modal-glm").configured).toBe(false);
+
+    const key = "wk-test.ws-test";
+    await runtime.login("modal-glm", "api_key", { prompt: async () => key, notify: () => {} });
+    expect(runtime.getProviderAuthStatus("modal-glm").configured).toBe(true);
+    expect(runtime.getProviderAuthStatus("modal").configured).toBe(false);
+    expect(runtime.getProviderAuthStatus("modal-kimi").configured).toBe(false);
+    expect(await readFile(modelsPath, "utf8")).not.toContain(key);
+  });
+
   test("ships Astra 6.2 and 6.3 only on their supported providers without changing provider auth", async () => {
     await setCustomModelsJson("");
     const runtime = await ModelRuntime.create({ modelsPath: join(dataDir, "pi-config", "models.json"), allowModelNetwork: false, refreshOnCreate: false });
@@ -131,12 +154,10 @@ describe("custom Pi model configuration", () => {
       });
     }
     expect(runtime.getModel("github-copilot", "gpt-6.3-astra")).toBeUndefined();
-    expect(isNoxModelProvider("modal")).toBe(true);
-    expect(isNoxModelProvider("modal-kimi")).toBe(true);
-    expect(isNoxModelProvider("openai")).toBe(false);
-    expect(isNoxModelProvider("openai-codex")).toBe(false);
-    expect(isNoxModelProvider("github-copilot")).toBe(false);
-    expect(isNoxModelProvider("google")).toBe(false);
+    expect(isModalProvider("openai")).toBe(false);
+    expect(isModalProvider("openai-codex")).toBe(false);
+    expect(isModalProvider("github-copilot")).toBe(false);
+    expect(isModalProvider("google")).toBe(false);
   });
 
   test("explicit Sol overrides and other provider settings are preserved alongside shipped Astra 6.2", async () => {
