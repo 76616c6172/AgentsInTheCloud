@@ -46,12 +46,16 @@ for (const failure of ["catalogue", "credentials"] as const) {
     rejected = true;
     const config = await createPiCliConfiguration(runtime, enabled);
     expect(config.enabledModels).toEqual(["custom/test-model"]);
-    expect(config.auth).toEqual(before.auth);
+    expect(config.auth).toEqual({ custom: before.auth.custom! });
     expect(await piCliCredentialHosts(runtime)).toEqual(["custom.example"]);
     const transform = createPiCliCredentialTransform(async () => runtime);
     const request = await transform(new Request("https://custom.example/v1", { headers: { authorization: `Bearer ${before.auth.custom!.key}` } }), () => {});
     expect(request.headers.get("authorization")).toBe("Bearer healthy-key");
-    await expect(piCliModelUnavailableReason(runtime, { provider: "anthropic", id: "test-model" })).rejects.toThrow("invalid_grant");
+    const claude = { provider: "anthropic", id: "test-model" };
+    expect(await piCliModelUnavailableReason(runtime, claude)).toBe("Sign in again in Models");
+    expect(await piCliModelUnavailableReason(runtime, enabled[0]!)).toBeUndefined();
+    rejected = false;
+    expect(await piCliModelUnavailableReason(runtime, claude)).toBeUndefined();
   });
 }
 
@@ -60,6 +64,7 @@ test("unexpected provider errors still fail Pi configuration and host discovery"
   runtime.getAuth = async () => { throw new Error("unexpected failure"); };
   await expect(createPiCliConfiguration(runtime, [])).rejects.toThrow("unexpected failure");
   await expect(piCliCredentialHosts(runtime)).rejects.toThrow("unexpected failure");
+  await expect(piCliModelUnavailableReason(runtime, model("custom"))).rejects.toThrow("unexpected failure");
 });
 
 function jwt(account: string) {

@@ -60,9 +60,14 @@ function unsupportedAuth(model: Model<Api>, auth: AuthResult): string | undefine
 export async function piCliModelUnavailableReason(runtime: Runtime, ref: ModelRef): Promise<string | undefined> {
   const model = runtime.getModel(ref.provider, ref.id);
   if (!model) return "Model not found in provider catalog";
-  const auth = await runtime.getAuth(model);
-  if (!auth) return "Provider not connected";
-  return unsupportedAuth(model, auth);
+  try {
+    const auth = await runtime.getAuth(model);
+    if (!auth) return "Provider not connected";
+    return unsupportedAuth(model, auth);
+  } catch (error) {
+    if (!(error instanceof ModelsError) || error.code !== "oauth") throw error;
+    return "Sign in again in Models";
+  }
 }
 
 export interface PiCliConfiguration {
