@@ -1,3 +1,4 @@
+import { nousDefaultModels } from "./nox-model-providers.ts";
 import { shippedProviderModelIds } from "./shipped-provider-models.ts";
 
 const shippedModelIds = new Map(Object.entries(shippedProviderModelIds).map(([provider, ids]) => [provider, new Set(ids)]));
@@ -34,6 +35,7 @@ const hardcodedPopularModels: readonly (ProviderModelReference & { provider: str
   { provider: "openai-codex", id: "gpt-6-astra" },
   { provider: "openai-codex", id: "gpt-6-luna" },
   { provider: "google", id: "gemini-4-neon" },
+  ...nousDefaultModels.map(({ id }) => ({ provider: "nous", id })),
 ];
 
 const hardcodedProviderKnowledge: ProviderKnowledgeRegistry = {
@@ -48,6 +50,9 @@ const hardcodedProviderKnowledge: ProviderKnowledgeRegistry = {
   },
   google: {
     apiKeyExample: "AQ.Ab123def456...",
+  },
+  nous: {
+    apiKeyExample: "sk-nous-…",
   },
 };
 

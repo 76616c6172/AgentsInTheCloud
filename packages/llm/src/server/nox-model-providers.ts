@@ -80,8 +80,58 @@ const modalProviders: JsonObject = {
   },
 };
 
+const nousAion35 = {
+  reasoning: true,
+  input: ["text"],
+  contextWindow: 262144,
+  maxTokens: 32768,
+  thinkingLevelMap: { off: null, minimal: null, low: "low", medium: null, high: "high", max: "max" },
+};
+const nousAionMiniCost = { input: 0.7, output: 1.4, cacheRead: 0.18, cacheWrite: 0 };
+const nousTerra = {
+  reasoning: true,
+  input: ["text", "image"],
+  contextWindow: 1050000,
+  maxTokens: 128000,
+  thinkingLevelMap: { off: "none", minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" },
+  cost: { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 },
+};
+
+export const nousDefaultModels: (JsonObject & { id: string })[] = [
+  { ...nousAion35, id: "aion-labs/aion-3.5", name: "Aion 3.5 · Nous", cost: { input: 3, output: 6, cacheRead: 0.75, cacheWrite: 0 } },
+  { ...nousAion35, id: "aion-labs/aion-3.5-mini", name: "Aion 3.5 Mini · Nous", cost: nousAionMiniCost },
+  {
+    id: "aion-labs/aion-3.0-mini",
+    name: "Aion 3.0 Mini · Nous",
+    reasoning: true,
+    input: ["text"],
+    contextWindow: 131072,
+    maxTokens: 32768,
+    compat: { supportsReasoningEffort: false },
+    thinkingLevelMap: { off: null, minimal: null, low: null, medium: "medium", high: null },
+    cost: nousAionMiniCost,
+  },
+  { ...nousTerra, id: "openai/gpt-6.1-terra", name: "GPT-6.1 Terra · Nous" },
+  {
+    ...nousTerra,
+    id: "openai/gpt-6.1-terra-pro",
+    name: "GPT-6.1 Terra Pro · Nous",
+    thinkingLevelMap: { ...nousTerra.thinkingLevelMap, off: null },
+  },
+];
+
 export const noxModelProviders: JsonObject = {
   ...modalProviders,
+  nous: {
+    name: "Nous Research",
+    baseUrl: "https://inference-api.nousresearch.com/v1",
+    api: "openai-completions",
+    compat: { maxTokensField: "max_tokens", supportsStore: false },
+    models: [
+      ...nousDefaultModels,
+      { ...nousTerra, id: "~openai/gpt-terra-latest", name: "GPT Terra Latest · Nous" },
+    ],
+  },
   google: {
     models: [{
       id: "gemini-4-neon",

@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCustomModelsJson, getEnabledModels, loginPiOAuthProvider, setCustomModelsJson, setEnabledModels, validateModelProviderApiKey } from "../../src/server/pi-config-models.ts";
+import { defaultProviderModels } from "../../src/server/hardcoded-provider-knowledge.ts";
 import { isModalProvider } from "../../src/server/nox-model-providers.ts";
 import { updateJsonSettings } from "@agents-in-the-cloud/core/json-settings";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -117,6 +118,29 @@ describe("custom Pi model configuration", () => {
     expect(runtime.getProviderAuthStatus("modal").configured).toBe(false);
     expect(runtime.getProviderAuthStatus("modal-kimi").configured).toBe(false);
     expect(await readFile(modelsPath, "utf8")).not.toContain(key);
+  });
+
+  test("one Nous API key unlocks the five pinned models and the optional Terra alias", async () => {
+    await setCustomModelsJson("");
+    const modelsPath = join(dataDir, "pi-config", "models.json");
+    const runtime = await ModelRuntime.create({ modelsPath, authPath: join(dataDir, "pi-config", "auth.json"), allowModelNetwork: false, refreshOnCreate: false });
+    expect(runtime.getProviders().find(({ id }) => id === "nous")?.auth.apiKey?.login).toBeDefined();
+    expect(await runtime.getAvailable("nous")).toHaveLength(0);
+
+    const key = "sk-nous-test-key";
+    await runtime.login("nous", "api_key", { prompt: async () => key, notify: () => {} });
+    const available = await runtime.getAvailable("nous");
+    expect(available).toHaveLength(6);
+    expect(available.some(model => model.id === "~openai/gpt-terra-latest")).toBe(true);
+    expect(defaultProviderModels("nous", available).map(model => model.id)).toEqual([
+      "aion-labs/aion-3.5", "aion-labs/aion-3.5-mini", "aion-labs/aion-3.0-mini", "openai/gpt-6.1-terra", "openai/gpt-6.1-terra-pro",
+    ]);
+    for (const model of available) {
+      expect(model).toMatchObject({ provider: "nous", api: "openai-completions", baseUrl: "https://inference-api.nousresearch.com/v1", compat: { maxTokensField: "max_tokens" } });
+    }
+    expect(await readFile(modelsPath, "utf8")).not.toContain(key);
+    await runtime.logout("nous");
+    expect(await runtime.getAvailable("nous")).toHaveLength(0);
   });
 
   test("ships Astra 6.2 and 6.3 only on their supported providers without changing provider auth", async () => {

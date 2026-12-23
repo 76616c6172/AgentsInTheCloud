@@ -358,6 +358,7 @@ function renderConnectionMethods(provider: ProviderChoice, host: ModelsHost): st
 }
 function apiKeyConnectionHint(provider: string): string {
   if (isModalProvider(provider)) return "<p>Paste your Modal proxy token ID and secret separated by a dot: <code>wk-….ws-…</code></p>";
+  if (provider === "nous") return '<p>Paste your API key from the <a href="https://portal.nousresearch.com/" target="_blank" rel="noreferrer">Nous Portal</a>.</p>';
   return provider === "google"
     ? '<p>Paste a Gemini API key from <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noreferrer">Google AI Studio</a>.</p>'
     : "";
